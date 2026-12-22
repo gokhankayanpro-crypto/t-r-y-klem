@@ -1,0 +1,73 @@
+<div class="app" id="app">
+  <header class="bar">
+    <span class="plate" aria-hidden="true">TIR</span>
+    <button class="planname" id="planName" data-act="rename" title="Plan adını değiştir"><span id="planNameT">Plan</span><svg class="ic" data-ic="edit"></svg></button>
+    <div class="bar-acts">
+      <button data-act="records" title="Kayıtlı planlar, mallar, dorse tipleri, yedek, görünüm"><svg class="ic" data-ic="folder"></svg><span>Planlar</span></button>
+      <button data-act="report" title="Yükleme planı raporu"><svg class="ic" data-ic="doc"></svg><span>Rapor</span></button>
+      <button data-act="save" id="saveBtn" title="Planı kaydet"><svg class="ic" data-ic="save"></svg><span>Kaydet</span></button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="stage" id="stage" aria-label="Tırın görünümü">
+      <div class="viewer" id="viewer">
+        <canvas id="gl" aria-label="Dorsenin 3 boyutlu görünümü"></canvas>
+        <canvas id="flat" hidden></canvas>
+        <div class="v-ctl v-tr">
+          <button class="v-btn" id="namesBtn" data-act="names" aria-pressed="true" title="Mal adlarını 3B'de göster ya da gizle"><svg class="ic" data-ic="tag"></svg><span>İsimler</span></button>
+          <button class="v-btn" id="gorBtn" data-act="gorOpen" title="Etiket ve renk seçenekleri" aria-label="Etiket ve renk seçenekleri"><svg class="ic" data-ic="sliders"></svg></button>
+        </div>
+        <div class="v-ctl v-bl">
+          <div class="seg" id="viewSeg" role="group" aria-label="Bakış yönü">
+            <button data-act="view" data-v="3d" aria-pressed="true">3B</button>
+            <button data-act="view" data-v="top" aria-pressed="false">Üst</button>
+            <button data-act="view" data-v="side" aria-pressed="false">Yan</button>
+            <button data-act="view" data-v="rear" aria-pressed="false">Arka</button>
+          </div>
+        </div>
+        <div class="v-ctl v-br">
+          <button class="v-btn" id="resetBtn" data-act="resetView" title="Görünümü sıfırla" aria-label="Görünümü sıfırla"><svg class="ic" data-ic="reset"></svg></button>
+          <button class="v-btn" id="bigBtn" data-act="big" title="Görünümü büyüt" aria-label="Görünümü büyüt" aria-pressed="false"><svg class="ic" data-ic="expand"></svg></button>
+        </div>
+      </div>
+      <div class="line" id="line" role="status"></div>
+      <div class="stepper" id="stepper">
+        <button class="nav" data-act="stepPrev" id="stPrev" title="Önceki adım" aria-label="Önceki adım"><svg class="ic" data-ic="left"></svg></button>
+        <div class="st-mid">
+          <div class="st-lab"><b id="stLab">Tüm yük</b><button data-act="stepAll" id="stAll">Tümünü göster</button></div>
+          <input type="range" id="stRange" min="1" max="1" step="1" value="1" aria-label="Yükleme adımı">
+        </div>
+        <button class="nav" data-act="stepNext" id="stNext" title="Sonraki adım" aria-label="Sonraki adım"><svg class="ic" data-ic="right"></svg></button>
+      </div>
+    </section>
+
+    <section class="panel" id="panel" aria-label="Plan bilgileri">
+      <nav class="tabs" id="tabs" aria-label="Bölümler"></nav>
+      <div id="banner"></div>
+      <div class="sheet" id="sheet-mallar"></div>
+      <div class="sheet" id="sheet-yukleme" hidden>
+        <div id="stepCard"></div>
+        <div id="stepList"></div>
+      </div>
+      <div class="sheet" id="sheet-ozet" hidden>
+        <div id="kpis"></div>
+        <div id="alerts"></div>
+        <div id="outs"></div>
+        <div id="weight"></div>
+        <div id="stopTable"></div>
+      </div>
+      <div class="sheet" id="sheet-dorse" hidden></div>
+    </section>
+  </main>
+</div>
+
+<div class="modal" id="modal" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<input type="file" id="fileIn" hidden>
+<input type="file" id="bkIn" accept=".json,application/json" hidden>
+<input type="file" id="logoIn" accept="image/*" hidden>
+<input type="file" id="fotoIn" accept="image/*" multiple hidden>
+<input type="file" id="camIn" accept="image/*" hidden>
+
+<noscript><p style="margin:0;padding:24px;font:16px/1.5 system-ui,sans-serif">Bu program için tarayıcıda JavaScript açık olmalı.</p></noscript>
