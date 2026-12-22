@@ -1883,7 +1883,7 @@ var Draw2D = (function () {
   }
 
   // kind: 'top' (kabin solda, sol duvar altta) | 'side' (soldan bakış)
-  // data: { truck:{L,W,H}, blocks, vis(b), colorOf(b), label(b) }
+  // data: { truck:{L,W,H}, blocks, vis(b), colorOf(b), label(b), rnd(b) (yuvarlak malın ekseni) }
   // st: { floor, frame, line, ink, font, nums, ruler, hi }
   function view(ctx, kind, box, data, st) {
     var T = data.truck, L = T.L, D = kind === 'top' ? T.W : T.H;
@@ -1910,7 +1910,17 @@ var Draw2D = (function () {
       var x = ox + b.x * s, bw = b.dx * s, y, bh, nu = b.nx, nv;
       if (kind === 'top') { y = oy + (T.W - b.y - b.dy) * s; bh = b.dy * s; nv = b.ny; }
       else { y = oy + (T.H - b.z - b.dz) * s; bh = b.dz * s; nv = b.nz; }
-      ctx.fillStyle = data.colorOf(b); ctx.fillRect(x, y, bw, bh);
+      ctx.fillStyle = data.colorOf(b);
+      // enine yatan rulolar yandan bakınca daire görünür
+      if (kind === 'side' && data.rnd && data.rnd(b) === 1 && bw / nu >= 5) {
+        ctx.strokeStyle = st.line; ctx.lineWidth = b.id === st.hi ? 1.8 : 0.8;
+        for (var p = 0; p < nu; p++) for (var q = 0; q < nv; q++) {
+          ctx.beginPath(); ctx.ellipse(x + bw * (p + 0.5) / nu, y + bh * (q + 0.5) / nv, bw / nu / 2, bh / nv / 2, 0, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+        }
+        rects.push({ b: b, x: x, y: y, w: bw, h: bh });
+        return;
+      }
+      ctx.fillRect(x, y, bw, bh);
       ctx.strokeStyle = st.cell || 'rgba(0,0,0,.28)'; ctx.lineWidth = 0.6; ctx.beginPath();
       var i;
       if (bw / nu >= 4) for (i = 1; i < nu; i++) { ctx.moveTo(x + bw * i / nu, y); ctx.lineTo(x + bw * i / nu, y + bh); }
@@ -1974,22 +1984,23 @@ var Viewer3D = (function () {
   ].join('\n');
   var FS_BODY = [
     'void main(){',
+    '  float rod = step(9.5, vState), st = vState - 10.0 * rod;',   // 10 eklenmişse yuvarlak mal: kutu çizgileri yok, yalnız uçların çemberi
     '  vec3 base = vCol;',
-    '  if (vState > 0.5 && vState < 1.5) base = mix(base, uDim, 0.62);',
+    '  if (st > 0.5 && st < 1.5) base = mix(base, uDim, 0.62);',
     '  vec3 col = base * vShade;',
-    '  if (vState > 2.5 && vState < 3.5) { gl_FragColor = vec4(col, 1.0); return; }',
+    '  if (st > 2.5 && st < 3.5) { gl_FragColor = vec4(col, 1.0); return; }',
     '  vec2 fw = FW;',
     '  vec2 dist = abs(fract(vUV + 0.5) - 0.5) / fw;',
     '  vec2 fade = 1.0 - smoothstep(0.12, 0.36, fw);',
     '  float wl = 0.5 * uPx;',
     '  vec2 ln = (1.0 - smoothstep(wl, wl + 1.0, dist)) * fade;',
-    '  col = mix(col, col * 0.55, max(ln.x, ln.y) * uLine);',
+    '  col = mix(col, col * 0.55, max(ln.x, ln.y) * uLine * (1.0 - rod));',
     '  vec2 e = min(vUV, vSize - vUV) / fw;',
     '  float de = min(e.x, e.y);',
-    '  float hi = (vState > 1.5 && vState < 2.5) || vState > 3.5 ? 1.0 : 0.0;',
+    '  float hi = (st > 1.5 && st < 2.5) || st > 3.5 ? 1.0 : 0.0;',
     '  float bw = mix(1.0, 3.4, hi) * uPx;',
     '  float border = 1.0 - smoothstep(bw, bw + 1.0, de);',
-    '  vec3 ec = vState > 3.5 ? uBad : (hi > 0.5 ? uHi : uEdge);',
+    '  vec3 ec = st > 3.5 ? uBad : (hi > 0.5 ? uHi : uEdge);',
     '  col = mix(col, ec, border * mix(0.78, 1.0, hi));',
     '  float inner = (1.0 - smoothstep(uPx, uPx + 1.0, de)) * hi;',
     '  col = mix(col, uEdge, inner);',
@@ -2059,6 +2070,25 @@ var Viewer3D = (function () {
     }
   };
 
+  // Yatık silindir (rulo, top): ax 0 ekseni dorse boyunca, 1 enine. Uçlardaki çember, yan yana duran parçaları ayırır.
+  Geo.prototype.rod = function (x0, y0, z0, x1, y1, z1, c, ax, st, N) {
+    var g = this, u0 = ax ? y0 : x0, u1 = ax ? y1 : x1, cv = ax ? (x0 + x1) / 2 : (y0 + y1) / 2, rv = ax ? (x1 - x0) / 2 : (y1 - y0) / 2, cz = (z0 + z1) / 2, rz = (z1 - z0) / 2, s = 10 + st;
+    function P(u, v, z) { return ax ? [v, u, z] : [u, v, z]; }
+    function tri(a, b, d) {   // her üçgenin ön yüzü dışa bakar
+      var p = a[0], q = b[0], r = d[0], n = a[1], e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], f = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+      if ((e[1] * f[2] - e[2] * f[1]) * n[0] + (e[2] * f[0] - e[0] * f[2]) * n[1] + (e[0] * f[1] - e[1] * f[0]) * n[2] < 0) { p = b; b = d; d = p; }
+      g.v(a[0], a[1], c, a[2], 0.5, a[3], 1, s); g.v(b[0], b[1], c, b[2], 0.5, b[3], 1, s); g.v(d[0], d[1], c, d[2], 0.5, d[3], 1, s);
+    }
+    for (var i = 0; i < N; i++) {
+      var a0 = i / N * 2 * Math.PI, a1 = (i + 1) / N * 2 * Math.PI, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+      var n0 = P(0, c0, s0), n1 = P(0, c1, s1), v0 = cv + rv * c0, v1 = cv + rv * c1, w0 = cz + rz * s0, w1 = cz + rz * s1;
+      var A = [P(u0, v0, w0), n0, 0, 1], B = [P(u1, v0, w0), n0, 1, 1], C = [P(u1, v1, w1), n1, 1, 1], D = [P(u0, v1, w1), n1, 0, 1], e0 = P(-1, 0, 0), e1 = P(1, 0, 0);
+      tri(A, B, C); tri(A, C, D);
+      tri([P(u0, cv, cz), e0, 1, 2], [A[0], e0, 2, 2], [D[0], e0, 2, 2]);
+      tri([P(u1, cv, cz), e1, 1, 2], [B[0], e1, 2, 2], [C[0], e1, 2, 2]);
+    }
+  };
+
   function truckGeo(T, pal) {
     var g = new Geo(), L = T.L, W = T.W, H = T.H, lx = L / 100, wy = W / 100, hz = H / 100, t = 4;
     g.box(0, 0, -10, L, W, 0, pal.floor, lx, wy, 0.1, 0);
@@ -2085,11 +2115,22 @@ var Viewer3D = (function () {
     return new Float32Array(g.a);
   }
 
+  // Yuvarlak malın her parçası tek tek çizilir. Parça çoğaldıkça silindir kabalaşır; 800'ü geçerse telefon yavaşlamasın diye kutu çizilir.
+  function rodSides(list) {
+    var n = 0;
+    list.forEach(function (b) { if (b.rnd != null) n += b.nx * b.ny * b.nz; });
+    return n > 800 ? 0 : n > 400 ? 8 : n > 150 ? 12 : 18;
+  }
   function blocksGeo(list) {
-    var g = new Geo();
-    for (var i = 0; i < list.length; i++) {
-      var b = list[i];
-      g.box(b.x, b.y, b.z, b.x + b.dx, b.y + b.dy, b.z + b.dz, b.col, b.nx, b.ny, b.nz, b.st || 0);
+    var g = new Geo(), N = rodSides(list), i, j, k, m;
+    for (i = 0; i < list.length; i++) {
+      var b = list[i], from = g.a.length;
+      if (b.rnd != null && N) {
+        var px = b.dx / b.nx, py = b.dy / b.ny, pz = b.dz / b.nz;
+        for (j = 0; j < b.nx; j++) for (k = 0; k < b.ny; k++) for (m = 0; m < b.nz; m++)
+          g.rod(b.x + j * px, b.y + k * py, b.z + m * pz, b.x + (j + 1) * px, b.y + (k + 1) * py, b.z + (m + 1) * pz, b.col, b.rnd, b.st || 0, N);
+      } else g.box(b.x, b.y, b.z, b.x + b.dx, b.y + b.dy, b.z + b.dz, b.col, b.nx, b.ny, b.nz, b.st || 0);
+      b.verts = (g.a.length - from) / STRIDE;
     }
     return new Float32Array(g.a);
   }
@@ -2115,7 +2156,7 @@ var Viewer3D = (function () {
 
   /* ---------- görüntüleyici ---------- */
   // opts: host (kap), gl (canvas), ov (2B üst katman canvas), onTap(id), onLabel(mal), avoid() (üstteki düğmelerin yerleri), dragOn(), onDrag(phase,id,pt), size:{w,h,dpr}
-  // Blok: {id, x,y,z,dx,dy,dz, nx,ny,nz, col, st, label (adım no), key (mal), lines (etikette yazacaklar), top (öne çıkar), out (tırın dışında)}
+  // Blok: {id, x,y,z,dx,dy,dz, nx,ny,nz, col, st, label (adım no), key (mal), lines (etikette yazacaklar), top (öne çıkar), out (tırın dışında), rnd (yuvarlak mal: eksen 0 boy, 1 en)}
   function create(opts) {
     var canvas = opts.gl, gl = null;
     try { gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: !!opts.keep }); } catch (e) { gl = null; }
@@ -2313,12 +2354,12 @@ var Viewer3D = (function () {
       return [(q[0] / q[3] + 1) / 2 * S.w, (1 - q[1] / q[3]) / 2 * S.h];
     }
     function occluded(p, v, self) {
-      var o = [p[0] + v[0] * 0.4, p[1] + v[1] * 0.4, p[2] + v[2] * 0.4];
+      var o = [p[0] + v[0] * 0.4, p[1] + v[1] * 0.4, p[2] + v[2] * 0.4], far = [p[0] + v[0] * 2e4, p[1] + v[1] * 2e4, p[2] + v[2] * 2e4], w = [-v[0], -v[1], -v[2]];
       for (var i = 0; i < S.blocks.length; i++) {
         var q = S.blocks[i];
         if (q === self || (self.top && !q.top)) continue;
-        var t = rayBox(o, v, q);
-        if (t !== null) return true;
+        // öne çıkarılan mal en son çizilir: arkada dursa da öbür malların üstünü örter
+        if (rayBox(q.top && !self.top ? far : o, q.top && !self.top ? w : v, q) !== null) return true;
       }
       return false;
     }
@@ -2818,7 +2859,7 @@ var Viewer3D = (function () {
       list.forEach(function (b) { (b.top ? up : lo).push(b); });
       S.blocks = list; S.lab = null;
       var a = blocksGeo(lo.concat(up));
-      gl.bindBuffer(gl.ARRAY_BUFFER, bufB); gl.bufferData(gl.ARRAY_BUFFER, a, gl.DYNAMIC_DRAW); nB = a.length / STRIDE; nTop = up.length * 36;
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufB); gl.bufferData(gl.ARRAY_BUFFER, a, gl.DYNAMIC_DRAW); nB = a.length / STRIDE; nTop = up.reduce(function (t, b) { return t + b.verts; }, 0);
     }
     function pileOf(list) {
       var p = null, n = 0;
@@ -2854,8 +2895,8 @@ var Viewer3D = (function () {
       fontsReady: function () { TW = {}; TWn = 0; S.lab = null; invalidate(); },
       // Ekranda yazan mal etiketleri (denetim için): yüzde duranlar ve kutudan çizgiyle çıkanlar
       labelled: function () { return !S.names ? { on: [], calls: [] } : S.lab ? { on: S.lab.st.map(function (c) { return { id: c.b.id, key: c.b.key, t: c.L.t }; }), calls: S.lab.calls.map(function (c) { return { key: c.key, t: c.t, hid: c.hid }; }) } : null; },
-      // Ekran kartına gönderilenin dökümü (denetim için): çizilen her blok ve köşe sayısı (blok başına 36)
-      drawn: function () { return { verts: nB, blocks: S.blocks.map(function (b) { return { id: b.id, key: b.key, n: b.nx * b.ny * b.nz, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: b.col, label: b.label, out: b.out || 0 }; }) }; },
+      // Ekran kartına gönderilenin dökümü (denetim için): çizilen her blok ve köşe sayısı (kutu blokta 36, yuvarlak malda parça başına 12 × kenar)
+      drawn: function () { return { verts: nB, blocks: S.blocks.map(function (b) { return { id: b.id, key: b.key, n: b.nx * b.ny * b.nz, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: b.col, label: b.label, out: b.out || 0, rnd: b.rnd == null ? null : b.rnd, verts: b.verts }; }) }; },
       setTags: function (on) { S.tags = !!on; invalidate(); },
       setView: setView,
       view: function () { return S.view; },
@@ -3033,7 +3074,7 @@ var Report = (function () {
       d.y += bh + 12;
     }
     var st = { floor: '#eef1f5', frame: INK, line: 'rgba(15,27,45,.9)', cell: 'rgba(15,27,45,.25)', ink: INK, mute: INK3, font: FD, nums: true, caps: true, ruler: false, capT: (D.T || TR).cap };
-    var data = { truck: D.truck, blocks: D.blocks, vis: function () { return true; }, colorOf: function (b) { return b.color; }, label: function (b) { return b.step; } };
+    var data = { truck: D.truck, blocks: D.blocks, vis: function () { return true; }, rnd: function (b) { return b.rnd; }, colorOf: function (b) { return b.color; }, label: function (b) { return b.step; } };
     var hTop = Math.min(170, CW * D.truck.W / D.truck.L) + 16, hSide = Math.min(210, CW * D.truck.H / D.truck.L) + 16 + 22;
     d.need(hTop + hSide + 16); x = d.x;
     Draw2D.view(x, 'top', { x: M, y: d.y, w: CW, h: hTop }, data, st); d.y += hTop + 10;
@@ -4211,6 +4252,12 @@ function visible(b) {
   if (ST.ui.upTo && b.step > ST.ui.upTo) return false;
   return true;
 }
+// Yuvarlak malın (rulo, top) ekseni: 0 dorse boyunca, 1 enine; öbür mallarda null
+function rodAxis(b) {
+  var it = itemOf(b.item);
+  if (!it || it.shape !== 'silindir') return null;
+  return Math.abs(b.dx / b.nx - num(it.l) - Math.max(0, num(it.pay))) < 0.51 ? 0 : 1;
+}
 // Etikette yazacaklar: seçilen alanlardan dolu olanlar (hiçbiri dolu değilse malın türü)
 function labelLines(it, n, L) {
   var f = gor().f, a = [];
@@ -4248,7 +4295,7 @@ function syncViewer(blocks, bad) {
   function push(b, out) {
     var it = itemOf(b.item), top = !!foc && b.item === foc;
     if (!it) return;
-    list.push({ id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: itemCol(b.item, map),
+    list.push({ id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, rnd: rodAxis(b), col: itemCol(b.item, map),
       st: sel ? (b.id === sel ? (bad ? 4 : 2) : 1) : foc ? (top ? 0 : 1) : 0, top: top, label: out ? null : b.step, key: (out ? 'out:' : '') + b.item, out: out ? b.n : 0,
       lines: out ? labelLines(it, 0).slice(0, 2) : labelLines(it, q ? b.n : 0) });
   }
@@ -4288,7 +4335,7 @@ function drawFlat() {
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   var x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
   var map = shadeMap(), t = truckIn(ST.model);
-  var data = { truck: t, blocks: ST.plan.blocks, vis: visible, colorOf: function (b) { return hexOf(itemCol(b.item, map)); }, label: function (b) { return g.names ? (g.nums ? b.step + ' ' : '') + itemName(itemOf(b.item)) : b.step; } };
+  var data = { truck: t, blocks: ST.plan.blocks, vis: visible, rnd: rodAxis, colorOf: function (b) { return hexOf(itemCol(b.item, map)); }, label: function (b) { return g.names ? (g.nums ? b.step + ' ' : '') + itemName(itemOf(b.item)) : b.step; } };
   var st = { floor: hexOf(ST.pal.floor), frame: ST.pal.ink, line: 'rgba(0,0,0,.8)', ink: ST.pal.ink, mute: ST.pal.ink3, font: ST.pal.font, nums: g.nums || g.names, caps: true, ruler: false, hi: ST.ui.sel };
   var top = 46, hh = (h - top - 16) / 2;
   Draw2D.view(x, 'top', { x: 12, y: top, w: w - 24, h: hh }, data, st);
@@ -5377,6 +5424,41 @@ function askText(title, label, value, okT, fn, multi) {
   if (el && !multi) try { el.focus(); el.select(); } catch (e) {}
 }
 
+/* ---------- yarım kalan pencere ---------- */
+// Sayfa kendiliğinden yenilenebilir: yeni sürüm gelir ya da telefon arka plandaki sekmeyi kapatır.
+// Mal penceresinde yazılanlar ve Excel'den yapıştırılan liste o zaman kaybolmaz, pencere aynı hâliyle geri açılır.
+function halfState() {
+  if ($('modal').hidden) return null;
+  if (IT && IT.touched) return { it: { d: IT.d, isNew: IT.isNew, ns: IT.ns, more: !!IT.more, hint: IT.hint || '' } };
+  if (IMP && IMP.rows) return { imp: IMP };
+  var t = $('impText');
+  return t && t.value.trim() ? { txt: t.value.slice(0, 300000) } : null;
+}
+function halfOpen(h) {
+  if (!h || typeof h !== 'object' || !$('modal').hidden) return;
+  if (h.imp && Array.isArray(h.imp.rows) && h.imp.rows.length) { IMP = h.imp; openModal(importDlg()); return; }
+  if (h.txt) { IMP = null; openModal(importDlg()); $('impText').value = String(h.txt); return; }
+  var o = h.it, st = ST.model.stops, d;
+  if (!o || !o.d || (!o.isNew && !itemOf(o.d.id))) return;   // düzenlenen mal bu arada silinmiş
+  d = clone(o.d);
+  if (d.stop !== '__new' && !stopOf(d.stop)) d.stop = st.length ? st[st.length - 1].id : '__new';
+  IT = { d: d, isNew: !!o.isNew, ns: { name: str(o.ns && o.ns.name, 40), code: str(o.ns && o.ns.code, 20) }, more: !!o.more, hint: str(o.hint, 300), sug: 'firm', touched: true };
+  openModal(itemDlg()); itemCalc(); itemKeys();
+}
+function halfSave() {
+  try { var h = halfState(), k = 'tir.v2.yarim'; if (h) window.sessionStorage.setItem(k, JSON.stringify(h)); else window.sessionStorage.removeItem(k); } catch (e) {}
+}
+function halfRestore() {
+  var h = null, hot = window.claude && window.claude.hot;
+  try { h = JSON.parse(window.sessionStorage.getItem('tir.v2.yarim')); window.sessionStorage.removeItem('tir.v2.yarim'); } catch (e) {}
+  halfOpen(h);
+  // Claude'da yayınlanan sayfa yeni sürüme geçerken yazılanları kendisi taşır
+  try {
+    if (hot && hot.snapshot) hot.snapshot(function () { return { yarim: halfState() }; });
+    if (hot && hot.ready) hot.ready(function (d) { halfOpen(d && d.yarim); }); else if (hot && hot.data) halfOpen(hot.data.yarim);
+  } catch (e2) {}
+}
+
 /* ---------- mal ekleme / düzenleme ---------- */
 // Varsayılandan farklı seçenek var mı? Varsa "Daha fazla seçenek" açık gelir.
 function itemAdvanced(d) {
@@ -6222,13 +6304,13 @@ function reportData(logo, lang, photos) {
   var L = LANG[lang] || LANG.tr, f = L.f, m = ST.model, an = ST.an, T = truckIn(m), t = m.truck, sh = shadeMap('durak'), lp = LIGHT_S.map(hex3), kad = Math.max(0, Math.round(num(t.kademe))), side = !!t.side;
   var tr = tripOf(), F = firmGet(), day = isoTr(tr.tarih) || dateStr(), ld = ldmOf(), lash = lashPlan(), trips = tripRows(L);
   function dirKisa(d) { var a = []; if (d.left) a.push(L.dir.left); if (d.right) a.push(L.dir.right); return a.length ? a.join(' ') : (d.rear ? L.dir.rear : L.dir.top); }
-  var blocks = ST.plan.blocks.map(function (b) { var c = clone(b); c.color = hexOf(col3(b, sh, lp)); return c; });
+  var blocks = ST.plan.blocks.map(function (b) { var c = clone(b); c.color = hexOf(col3(b, sh, lp)); c.rnd = rodAxis(b); return c; });
   // Firma bandı ve sefer satırı başlığı uzatır: 3B görüntü o kadar alçalır, durak tablosu ilk sayfada kalır
   var h3 = Math.max(214, 292 - ((logo || F.name || F.info) ? 66 : 0) - (trips.length ? (trips.length > 4 ? 39 : 20) : 0)), img = null;
   try {
     var pal = clone(REP_PAL); pal.font = L.fd || Report.FD;
     img = Viewer3D.snapshot({ L: T.L, W: T.W, H: T.H, kp: T.kp || 160, ax: T.ax || Math.round(T.L * 0.68) }, ST.plan.blocks.map(function (b) {
-      return { id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: col3(b, sh, lp), st: 0, label: b.step, key: b.item, lines: labelLines(itemOf(b.item), gor().f.qty ? b.n : 0, L) };
+      return { id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, rnd: rodAxis(b), col: col3(b, sh, lp), st: 0, label: b.step, key: b.item, lines: labelLines(itemOf(b.item), gor().f.qty ? b.n : 0, L) };
     }), pal, 714, h3, 2, L.tags, gor().names);
   } catch (e) { img = null; }
   var over = an.payloadMax !== null && an.payloadMax > 0 && an.kg > an.payloadMax + 0.5;
@@ -7446,8 +7528,9 @@ function init() {
     else if (id && el.getAttribute('data-keep')) { (ST.ui.open = ST.ui.open || {})[id] = el.open; }
   }, true);
   // Bekleyen çizim ve kayıt, sayfa arka plana giderken ya da kapanırken kaybolmasın
-  document.addEventListener('visibilitychange', function () { if (document.hidden) runLater(); });
-  window.addEventListener('pagehide', runLater);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { runLater(); halfSave(); } });
+  window.addEventListener('pagehide', function () { runLater(); halfSave(); });
+  halfRestore();
   Store.onChange(function () {
     renderKayitlar();
     var a = document.activeElement, sd = $('sheet-dorse');

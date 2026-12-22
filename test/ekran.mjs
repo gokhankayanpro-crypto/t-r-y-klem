@@ -3,7 +3,7 @@
    Sayım, ekran kartına gönderilen bloklardan yapılır (viewer.drawn); çakışma, taşma ve boşluk ayrıca denetle.cjs ile baştan ölçülür. */
 import { createRequire } from 'node:module';
 import http from 'node:http';
-import { readFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { dirname, join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
@@ -64,7 +64,9 @@ class Ekran {
     const yaz = (s) => this.hata.push(nerede + ': ' + s), hex = (c) => '#' + c.map((v) => ('0' + Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16)).slice(-2)).join('');
     this.n++;
     if (d.ozet.err) yaz('program listeyle 3B\'yi tutmuyor görüyor ' + JSON.stringify(d.ozet));
-    if (d.cizim.verts !== d.cizim.blocks.length * 36) yaz('ekran kartında ' + d.cizim.verts + ' köşe var, ' + d.cizim.blocks.length + ' blok için ' + d.cizim.blocks.length * 36 + ' olmalı');
+    const yuv = d.cizim.blocks.filter((b) => b.rnd !== null), yn = yuv.reduce((a, b) => a + b.n, 0), kenar = yn > 800 ? 0 : yn > 400 ? 8 : yn > 150 ? 12 : 18;
+    const kose = d.cizim.blocks.reduce((a, b) => a + (b.rnd !== null && kenar ? b.n * 12 * kenar : 36), 0);
+    if (d.cizim.verts !== kose) yaz('ekran kartında ' + d.cizim.verts + ' köşe var, ' + d.cizim.blocks.length + ' blok için ' + kose + ' olmalı');
     for (const it of d.model.items) {
       if (d.gizli.includes(it.stop)) continue;
       const tam = it.l > 0 && it.w > 0 && it.h > 0 && it.qty >= 1, B = d.cizim.blocks.filter((b) => String(b.key).replace('out:', '') === it.id);
@@ -75,6 +77,7 @@ class Ekran {
       if (!d.upTo && n !== Math.floor(it.qty)) yaz(it.name + ': listede ' + it.qty + ', 3B\'de ' + n);
       const p = Math.max(0, it.pay || 0), m = [it.l + p, it.w + p, it.h + p].sort((a, b) => a - b);
       for (const b of B) {
+        if ((b.rnd !== null) !== (it.shape === 'silindir')) yaz(it.name + ' yanlış şekilde çizilmiş');
         const u = [b.dx / b.nx, b.dy / b.ny, b.dz / b.nz].sort((a, c) => a - c), tol = d.model.truck.tol || 0;
         if (m.some((v, i) => u[i] > v + 0.05 || u[i] < v - tol - 0.05)) yaz(it.name + ' parça ölçüsü farklı: ' + u.map((x) => x.toFixed(1)) + ' / ' + m);
         if (hex(b.col) !== L.renk) yaz(it.name + ' rengi listede ' + L.renk + ', 3B\'de ' + hex(b.col));
@@ -286,6 +289,38 @@ const SENARYO = {
     await e.ac(PC); await e.bas('[data-act="addItemNew"]'); await e.bas('[data-act="sampleNew"]'); await e.mal({ tur: 'palet', ad: 'Demir levha', l: 120, w: 80, h: 60, adet: 18, kg: 1150, yeniDurak: 'Köln' }, { acik: true }); let d = await e.bir('ağır yük kabinde');
     await e.bas('[data-tab="ozet"]'); e.ol(/Çekiciye fazla yük biniyor/.test(await e.p.textContent('#alerts')), 'çeki pimi uyarısı yok'); await e.resim('ceki-pimi'); const x0 = Math.min(...d.plan.blocks.map((b) => b.x)); await e.bas('[data-act="fixShift"]'); d = await e.bir('yük kapıya kaydı', { sira: false }); e.ol(Math.min(...d.plan.blocks.map((b) => b.x)) > x0 + 1, 'kaymadı'); e.ol(!/Çekiciye fazla/.test(await e.p.textContent('#alerts')), 'uyarı kalkmadı');
     await e.ac(PC); await e.bas('[data-act="addItemNew"]'); await e.bas('[data-act="sampleNew"]'); await e.mal({ tur: 'palet', ad: 'Mermer', l: 120, w: 80, h: 90, adet: 1, kg: 1800, yeniDurak: 'Köln' }, { acik: true }); await e.bir('tek palet'); await e.bas('[data-tab="ozet"]'); if (await e.p.locator('[data-act="fixCenter"]').count()) { await e.bas('[data-act="fixCenter"]'); d = await e.bir('yük ortalandı', { sira: false }); const b = d.plan.blocks[0]; e.ol(Math.abs(b.y + b.dy / 2 - 120) < 3, 'ortada değil ' + b.y); } else e.ol(false, '"Yükü ortala" yok');
+  },
+
+  // Sayfa kendiliğinden yenilenirse yarım kalan pencere yazılanlarla geri gelir
+  async yarim(e) {
+    const yenile = async () => { await e.p.reload(); await e.p.waitForFunction(() => window.__tir && window.__tir.ST.plan && !window.__tir.ST.plan.busy); };
+    await e.ac(); await e.mal({ kod: 'YRM-1', ad: 'Yarım kalan', firma: 'Deneme AŞ', l: 55, w: 45, h: 35, adet: 12 }, { durak: 1, birak: true }); await yenile();
+    e.ol(await e.p.inputValue('#f-name') === 'Yarım kalan' && await e.p.inputValue('#f-code') === 'YRM-1' && await e.p.inputValue('#f-l') === '55' && await e.p.inputValue('#f-qty') === '12', 'yazılanlar geri gelmedi'); await e.resim('geri-geldi');
+    await e.yaz('#f-kg', 9); await e.bas('[data-act="itSave"]'); const d = await e.bir('yarım kalan mal eklendi', { serit: /558/ }); const it = d.model.items.find((x) => x.code === 'YRM-1'); e.ol(it && it.kg === 9 && it.stop === d.model.stops[1].id, 'mal başka durağa ya da eksik eklendi');
+    await yenile(); e.ol(await e.p.locator('#modal').isHidden(), 'kapatılan pencere geri açıldı');
+    await e.bas('.good .g-main'); await e.yaz('#f-qty', 77); await yenile(); e.ol(await e.p.inputValue('#f-qty') === '77', 'düzenlenen adet geri gelmedi'); await e.bas('[data-act="itSave"]'); await e.bir('yenileme sonrası adet değişti');
+    await e.bas('[data-act="import"]'); await e.yaz('#impText', 'Mal\tÖlçü\tAdet\nKutu\t40x40x40\t10'); await yenile(); e.ol(/Kutu\t40x40x40/.test(await e.p.inputValue('#impText')), 'yapıştırılan liste geri gelmedi');
+    await e.bas('[data-act="impParse"]'); await yenile(); await e.bas('[data-act="impApply"]'); await e.bir('eşleştirme penceresi geri geldi');
+    // Claude'da yayınlanan sayfa: durumu sayfa değil, görüntüleyici taşır
+    await e.p.addInitScript(() => { const g = JSON.parse(localStorage.getItem('sina') || 'null'); sessionStorage.clear(); window.claude = { use: async () => null, hot: { snapshot(f) { window.__al = f; }, ready(f) { setTimeout(() => f(g || {}), 50); } } }; });
+    await yenile(); await e.bas('[data-act="addItem"]'); await e.yaz('#f-name', 'Sürüm değişti'); await e.p.evaluate(() => localStorage.setItem('sina', JSON.stringify(window.__al()))); await yenile(); await e.p.waitForSelector('#f-name', { timeout: 5000 }); e.ol(await e.p.inputValue('#f-name') === 'Sürüm değişti', 'yeni sürüme geçerken form boşaldı');
+  },
+
+  // Yuvarlak mal kutu değil silindir çizilir; parçalar tek tek sayılır
+  async yuvarlak(e) {
+    await e.ac(); await e.bas('[data-act="addItemNew"]'); await e.bas('[data-act="sampleNew"]');
+    await e.mal({ tur: 'diger', sekil: 'silindir', kod: 'TOP-1', ad: 'Kumaş topu', firma: 'Ozan Tekstil', l: 150, w: 35, adet: 60, kg: 22, yeniDurak: 'Köln' }, { acik: true }); let d = await e.bir('kumaş topu', { serit: /60 parçanın hepsi tırda/ });
+    e.ol(d.cizim.blocks.every((b) => b.rnd !== null), 'rulo kutu çizildi');
+    await e.mal({ tur: 'diger', sekil: 'silindir', ad: 'Halı rulosu', l: 230, w: 30, adet: 40, kg: 35 }, { durak: 0 }); d = await e.bir('iki çeşit rulo');
+    e.ol(d.cizim.blocks.some((b) => b.rnd === 1), 'enine yatan rulo yok, eksen denenmedi'); await e.p.waitForTimeout(2600); await e.resim('sade');
+    await e.bas('[data-act="view"][data-v="side"]'); await e.p.waitForTimeout(500); await e.resim('yandan'); await e.bas('[data-act="view"][data-v="3d"]');
+    await e.p.evaluate(() => __tir.setStep(1)); await e.p.waitForTimeout(400); await e.resim('adim'); await e.p.evaluate(() => __tir.setStep(0));
+    await e.mal(YENI, { durak: 0 }); await e.bir('rulo ve koli birlikte'); await e.p.waitForTimeout(2600); await e.resim('karisik');
+    await e.bas('[data-act="report"]'); await e.p.waitForFunction(() => { const r = __tir.rep(); return r && r.jpgs && !document.getElementById('repBtn').disabled; }, null, { timeout: 30000 });
+    if (CEK) writeFileSync(join(CEK, 'yuvarlak-rapor.jpg'), Buffer.from((await e.p.evaluate(() => __tir.rep().jpgs[0].url)).split(',')[1], 'base64'));
+    await e.bas('.dlg-h [data-act="closeModal"]');
+    await e.mal({ tur: 'diger', sekil: 'silindir', ad: 'İnce boru', l: 100, w: 10, adet: 420, kg: 2 }, { durak: 0 }); await e.bir('500 rulo');
+    await e.mal({ tur: 'diger', sekil: 'silindir', ad: 'Bobin', l: 40, w: 20, adet: 700, kg: 2 }, { durak: 0 }); d = await e.bir('1200 rulo kutu çizilir');
   },
 
   async foto(e) {

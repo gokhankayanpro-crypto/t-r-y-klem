@@ -4,7 +4,7 @@ Tır ve konteyner yükünü planlayan, telefonda ve bilgisayarda çalışan tek 
 
 ## Neler yapar
 
-- **Listede ne varsa 3 boyutluda o var.** Eklenen, silinen, adedi değişen mal anında çizime işlenir. Sığmayan mal kaybolmaz, tırın arkasında kırmızı yazıyla durur ve neden sığmadığı söylenir.
+- **Listede ne varsa 3 boyutluda o var.** Eklenen, silinen, adedi değişen mal anında çizime işlenir. Sığmayan mal kaybolmaz, tırın arkasında kırmızı yazıyla durur ve neden sığmadığı söylenir. Rulo ve top gibi yuvarlak mallar yuvarlak çizilir.
 - **Mal adları istenince görünür.** Üstteki "İsimler" düğmesi malların üstündeki etiketleri açıp kapatır. Etikette ad, kod, firma ve adet yazabilir; hangilerinin yazacağını siz seçersiniz.
 - **Renkler** durağa, firmaya ya da mala göre verilir. Listedeki renkle çizimdeki renk aynıdır.
 - **Adım adım yükleme.** Hangi mal hangi sırayla, nereye, kaç yan yana ve kaç kat dizilecek; yüklenen adım işaretlenir, fotoğrafı eklenir.

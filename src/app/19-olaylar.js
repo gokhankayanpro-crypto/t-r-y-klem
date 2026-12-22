@@ -886,8 +886,9 @@ function init() {
     else if (id && el.getAttribute('data-keep')) { (ST.ui.open = ST.ui.open || {})[id] = el.open; }
   }, true);
   // Bekleyen çizim ve kayıt, sayfa arka plana giderken ya da kapanırken kaybolmasın
-  document.addEventListener('visibilitychange', function () { if (document.hidden) runLater(); });
-  window.addEventListener('pagehide', runLater);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { runLater(); halfSave(); } });
+  window.addEventListener('pagehide', function () { runLater(); halfSave(); });
+  halfRestore();
   Store.onChange(function () {
     renderKayitlar();
     var a = document.activeElement, sd = $('sheet-dorse');

@@ -33,13 +33,13 @@ function reportData(logo, lang, photos) {
   var L = LANG[lang] || LANG.tr, f = L.f, m = ST.model, an = ST.an, T = truckIn(m), t = m.truck, sh = shadeMap('durak'), lp = LIGHT_S.map(hex3), kad = Math.max(0, Math.round(num(t.kademe))), side = !!t.side;
   var tr = tripOf(), F = firmGet(), day = isoTr(tr.tarih) || dateStr(), ld = ldmOf(), lash = lashPlan(), trips = tripRows(L);
   function dirKisa(d) { var a = []; if (d.left) a.push(L.dir.left); if (d.right) a.push(L.dir.right); return a.length ? a.join(' ') : (d.rear ? L.dir.rear : L.dir.top); }
-  var blocks = ST.plan.blocks.map(function (b) { var c = clone(b); c.color = hexOf(col3(b, sh, lp)); return c; });
+  var blocks = ST.plan.blocks.map(function (b) { var c = clone(b); c.color = hexOf(col3(b, sh, lp)); c.rnd = rodAxis(b); return c; });
   // Firma bandı ve sefer satırı başlığı uzatır: 3B görüntü o kadar alçalır, durak tablosu ilk sayfada kalır
   var h3 = Math.max(214, 292 - ((logo || F.name || F.info) ? 66 : 0) - (trips.length ? (trips.length > 4 ? 39 : 20) : 0)), img = null;
   try {
     var pal = clone(REP_PAL); pal.font = L.fd || Report.FD;
     img = Viewer3D.snapshot({ L: T.L, W: T.W, H: T.H, kp: T.kp || 160, ax: T.ax || Math.round(T.L * 0.68) }, ST.plan.blocks.map(function (b) {
-      return { id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: col3(b, sh, lp), st: 0, label: b.step, key: b.item, lines: labelLines(itemOf(b.item), gor().f.qty ? b.n : 0, L) };
+      return { id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, rnd: rodAxis(b), col: col3(b, sh, lp), st: 0, label: b.step, key: b.item, lines: labelLines(itemOf(b.item), gor().f.qty ? b.n : 0, L) };
     }), pal, 714, h3, 2, L.tags, gor().names);
   } catch (e) { img = null; }
   var over = an.payloadMax !== null && an.payloadMax > 0 && an.kg > an.payloadMax + 0.5;

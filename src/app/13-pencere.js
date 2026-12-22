@@ -39,3 +39,37 @@ function askText(title, label, value, okT, fn, multi) {
   if (el && !multi) try { el.focus(); el.select(); } catch (e) {}
 }
 
+/* ---------- yarım kalan pencere ---------- */
+// Sayfa kendiliğinden yenilenebilir: yeni sürüm gelir ya da telefon arka plandaki sekmeyi kapatır.
+// Mal penceresinde yazılanlar ve Excel'den yapıştırılan liste o zaman kaybolmaz, pencere aynı hâliyle geri açılır.
+function halfState() {
+  if ($('modal').hidden) return null;
+  if (IT && IT.touched) return { it: { d: IT.d, isNew: IT.isNew, ns: IT.ns, more: !!IT.more, hint: IT.hint || '' } };
+  if (IMP && IMP.rows) return { imp: IMP };
+  var t = $('impText');
+  return t && t.value.trim() ? { txt: t.value.slice(0, 300000) } : null;
+}
+function halfOpen(h) {
+  if (!h || typeof h !== 'object' || !$('modal').hidden) return;
+  if (h.imp && Array.isArray(h.imp.rows) && h.imp.rows.length) { IMP = h.imp; openModal(importDlg()); return; }
+  if (h.txt) { IMP = null; openModal(importDlg()); $('impText').value = String(h.txt); return; }
+  var o = h.it, st = ST.model.stops, d;
+  if (!o || !o.d || (!o.isNew && !itemOf(o.d.id))) return;   // düzenlenen mal bu arada silinmiş
+  d = clone(o.d);
+  if (d.stop !== '__new' && !stopOf(d.stop)) d.stop = st.length ? st[st.length - 1].id : '__new';
+  IT = { d: d, isNew: !!o.isNew, ns: { name: str(o.ns && o.ns.name, 40), code: str(o.ns && o.ns.code, 20) }, more: !!o.more, hint: str(o.hint, 300), sug: 'firm', touched: true };
+  openModal(itemDlg()); itemCalc(); itemKeys();
+}
+function halfSave() {
+  try { var h = halfState(), k = 'tir.v2.yarim'; if (h) window.sessionStorage.setItem(k, JSON.stringify(h)); else window.sessionStorage.removeItem(k); } catch (e) {}
+}
+function halfRestore() {
+  var h = null, hot = window.claude && window.claude.hot;
+  try { h = JSON.parse(window.sessionStorage.getItem('tir.v2.yarim')); window.sessionStorage.removeItem('tir.v2.yarim'); } catch (e) {}
+  halfOpen(h);
+  // Claude'da yayınlanan sayfa yeni sürüme geçerken yazılanları kendisi taşır
+  try {
+    if (hot && hot.snapshot) hot.snapshot(function () { return { yarim: halfState() }; });
+    if (hot && hot.ready) hot.ready(function (d) { halfOpen(d && d.yarim); }); else if (hot && hot.data) halfOpen(hot.data.yarim);
+  } catch (e2) {}
+}

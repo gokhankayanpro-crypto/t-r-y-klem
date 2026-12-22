@@ -23,7 +23,7 @@ var Draw2D = (function () {
   }
 
   // kind: 'top' (kabin solda, sol duvar altta) | 'side' (soldan bakış)
-  // data: { truck:{L,W,H}, blocks, vis(b), colorOf(b), label(b) }
+  // data: { truck:{L,W,H}, blocks, vis(b), colorOf(b), label(b), rnd(b) (yuvarlak malın ekseni) }
   // st: { floor, frame, line, ink, font, nums, ruler, hi }
   function view(ctx, kind, box, data, st) {
     var T = data.truck, L = T.L, D = kind === 'top' ? T.W : T.H;
@@ -50,7 +50,17 @@ var Draw2D = (function () {
       var x = ox + b.x * s, bw = b.dx * s, y, bh, nu = b.nx, nv;
       if (kind === 'top') { y = oy + (T.W - b.y - b.dy) * s; bh = b.dy * s; nv = b.ny; }
       else { y = oy + (T.H - b.z - b.dz) * s; bh = b.dz * s; nv = b.nz; }
-      ctx.fillStyle = data.colorOf(b); ctx.fillRect(x, y, bw, bh);
+      ctx.fillStyle = data.colorOf(b);
+      // enine yatan rulolar yandan bakınca daire görünür
+      if (kind === 'side' && data.rnd && data.rnd(b) === 1 && bw / nu >= 5) {
+        ctx.strokeStyle = st.line; ctx.lineWidth = b.id === st.hi ? 1.8 : 0.8;
+        for (var p = 0; p < nu; p++) for (var q = 0; q < nv; q++) {
+          ctx.beginPath(); ctx.ellipse(x + bw * (p + 0.5) / nu, y + bh * (q + 0.5) / nv, bw / nu / 2, bh / nv / 2, 0, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+        }
+        rects.push({ b: b, x: x, y: y, w: bw, h: bh });
+        return;
+      }
+      ctx.fillRect(x, y, bw, bh);
       ctx.strokeStyle = st.cell || 'rgba(0,0,0,.28)'; ctx.lineWidth = 0.6; ctx.beginPath();
       var i;
       if (bw / nu >= 4) for (i = 1; i < nu; i++) { ctx.moveTo(x + bw * i / nu, y); ctx.lineTo(x + bw * i / nu, y + bh); }

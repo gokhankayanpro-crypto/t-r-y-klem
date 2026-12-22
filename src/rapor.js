@@ -137,7 +137,7 @@ var Report = (function () {
       d.y += bh + 12;
     }
     var st = { floor: '#eef1f5', frame: INK, line: 'rgba(15,27,45,.9)', cell: 'rgba(15,27,45,.25)', ink: INK, mute: INK3, font: FD, nums: true, caps: true, ruler: false, capT: (D.T || TR).cap };
-    var data = { truck: D.truck, blocks: D.blocks, vis: function () { return true; }, colorOf: function (b) { return b.color; }, label: function (b) { return b.step; } };
+    var data = { truck: D.truck, blocks: D.blocks, vis: function () { return true; }, rnd: function (b) { return b.rnd; }, colorOf: function (b) { return b.color; }, label: function (b) { return b.step; } };
     var hTop = Math.min(170, CW * D.truck.W / D.truck.L) + 16, hSide = Math.min(210, CW * D.truck.H / D.truck.L) + 16 + 22;
     d.need(hTop + hSide + 16); x = d.x;
     Draw2D.view(x, 'top', { x: M, y: d.y, w: CW, h: hTop }, data, st); d.y += hTop + 10;

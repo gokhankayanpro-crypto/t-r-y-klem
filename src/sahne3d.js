@@ -20,22 +20,23 @@ var Viewer3D = (function () {
   ].join('\n');
   var FS_BODY = [
     'void main(){',
+    '  float rod = step(9.5, vState), st = vState - 10.0 * rod;',   // 10 eklenmişse yuvarlak mal: kutu çizgileri yok, yalnız uçların çemberi
     '  vec3 base = vCol;',
-    '  if (vState > 0.5 && vState < 1.5) base = mix(base, uDim, 0.62);',
+    '  if (st > 0.5 && st < 1.5) base = mix(base, uDim, 0.62);',
     '  vec3 col = base * vShade;',
-    '  if (vState > 2.5 && vState < 3.5) { gl_FragColor = vec4(col, 1.0); return; }',
+    '  if (st > 2.5 && st < 3.5) { gl_FragColor = vec4(col, 1.0); return; }',
     '  vec2 fw = FW;',
     '  vec2 dist = abs(fract(vUV + 0.5) - 0.5) / fw;',
     '  vec2 fade = 1.0 - smoothstep(0.12, 0.36, fw);',
     '  float wl = 0.5 * uPx;',
     '  vec2 ln = (1.0 - smoothstep(wl, wl + 1.0, dist)) * fade;',
-    '  col = mix(col, col * 0.55, max(ln.x, ln.y) * uLine);',
+    '  col = mix(col, col * 0.55, max(ln.x, ln.y) * uLine * (1.0 - rod));',
     '  vec2 e = min(vUV, vSize - vUV) / fw;',
     '  float de = min(e.x, e.y);',
-    '  float hi = (vState > 1.5 && vState < 2.5) || vState > 3.5 ? 1.0 : 0.0;',
+    '  float hi = (st > 1.5 && st < 2.5) || st > 3.5 ? 1.0 : 0.0;',
     '  float bw = mix(1.0, 3.4, hi) * uPx;',
     '  float border = 1.0 - smoothstep(bw, bw + 1.0, de);',
-    '  vec3 ec = vState > 3.5 ? uBad : (hi > 0.5 ? uHi : uEdge);',
+    '  vec3 ec = st > 3.5 ? uBad : (hi > 0.5 ? uHi : uEdge);',
     '  col = mix(col, ec, border * mix(0.78, 1.0, hi));',
     '  float inner = (1.0 - smoothstep(uPx, uPx + 1.0, de)) * hi;',
     '  col = mix(col, uEdge, inner);',
@@ -105,6 +106,25 @@ var Viewer3D = (function () {
     }
   };
 
+  // Yatık silindir (rulo, top): ax 0 ekseni dorse boyunca, 1 enine. Uçlardaki çember, yan yana duran parçaları ayırır.
+  Geo.prototype.rod = function (x0, y0, z0, x1, y1, z1, c, ax, st, N) {
+    var g = this, u0 = ax ? y0 : x0, u1 = ax ? y1 : x1, cv = ax ? (x0 + x1) / 2 : (y0 + y1) / 2, rv = ax ? (x1 - x0) / 2 : (y1 - y0) / 2, cz = (z0 + z1) / 2, rz = (z1 - z0) / 2, s = 10 + st;
+    function P(u, v, z) { return ax ? [v, u, z] : [u, v, z]; }
+    function tri(a, b, d) {   // her üçgenin ön yüzü dışa bakar
+      var p = a[0], q = b[0], r = d[0], n = a[1], e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], f = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+      if ((e[1] * f[2] - e[2] * f[1]) * n[0] + (e[2] * f[0] - e[0] * f[2]) * n[1] + (e[0] * f[1] - e[1] * f[0]) * n[2] < 0) { p = b; b = d; d = p; }
+      g.v(a[0], a[1], c, a[2], 0.5, a[3], 1, s); g.v(b[0], b[1], c, b[2], 0.5, b[3], 1, s); g.v(d[0], d[1], c, d[2], 0.5, d[3], 1, s);
+    }
+    for (var i = 0; i < N; i++) {
+      var a0 = i / N * 2 * Math.PI, a1 = (i + 1) / N * 2 * Math.PI, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+      var n0 = P(0, c0, s0), n1 = P(0, c1, s1), v0 = cv + rv * c0, v1 = cv + rv * c1, w0 = cz + rz * s0, w1 = cz + rz * s1;
+      var A = [P(u0, v0, w0), n0, 0, 1], B = [P(u1, v0, w0), n0, 1, 1], C = [P(u1, v1, w1), n1, 1, 1], D = [P(u0, v1, w1), n1, 0, 1], e0 = P(-1, 0, 0), e1 = P(1, 0, 0);
+      tri(A, B, C); tri(A, C, D);
+      tri([P(u0, cv, cz), e0, 1, 2], [A[0], e0, 2, 2], [D[0], e0, 2, 2]);
+      tri([P(u1, cv, cz), e1, 1, 2], [B[0], e1, 2, 2], [C[0], e1, 2, 2]);
+    }
+  };
+
   function truckGeo(T, pal) {
     var g = new Geo(), L = T.L, W = T.W, H = T.H, lx = L / 100, wy = W / 100, hz = H / 100, t = 4;
     g.box(0, 0, -10, L, W, 0, pal.floor, lx, wy, 0.1, 0);
@@ -131,11 +151,22 @@ var Viewer3D = (function () {
     return new Float32Array(g.a);
   }
 
+  // Yuvarlak malın her parçası tek tek çizilir. Parça çoğaldıkça silindir kabalaşır; 800'ü geçerse telefon yavaşlamasın diye kutu çizilir.
+  function rodSides(list) {
+    var n = 0;
+    list.forEach(function (b) { if (b.rnd != null) n += b.nx * b.ny * b.nz; });
+    return n > 800 ? 0 : n > 400 ? 8 : n > 150 ? 12 : 18;
+  }
   function blocksGeo(list) {
-    var g = new Geo();
-    for (var i = 0; i < list.length; i++) {
-      var b = list[i];
-      g.box(b.x, b.y, b.z, b.x + b.dx, b.y + b.dy, b.z + b.dz, b.col, b.nx, b.ny, b.nz, b.st || 0);
+    var g = new Geo(), N = rodSides(list), i, j, k, m;
+    for (i = 0; i < list.length; i++) {
+      var b = list[i], from = g.a.length;
+      if (b.rnd != null && N) {
+        var px = b.dx / b.nx, py = b.dy / b.ny, pz = b.dz / b.nz;
+        for (j = 0; j < b.nx; j++) for (k = 0; k < b.ny; k++) for (m = 0; m < b.nz; m++)
+          g.rod(b.x + j * px, b.y + k * py, b.z + m * pz, b.x + (j + 1) * px, b.y + (k + 1) * py, b.z + (m + 1) * pz, b.col, b.rnd, b.st || 0, N);
+      } else g.box(b.x, b.y, b.z, b.x + b.dx, b.y + b.dy, b.z + b.dz, b.col, b.nx, b.ny, b.nz, b.st || 0);
+      b.verts = (g.a.length - from) / STRIDE;
     }
     return new Float32Array(g.a);
   }
@@ -161,7 +192,7 @@ var Viewer3D = (function () {
 
   /* ---------- görüntüleyici ---------- */
   // opts: host (kap), gl (canvas), ov (2B üst katman canvas), onTap(id), onLabel(mal), avoid() (üstteki düğmelerin yerleri), dragOn(), onDrag(phase,id,pt), size:{w,h,dpr}
-  // Blok: {id, x,y,z,dx,dy,dz, nx,ny,nz, col, st, label (adım no), key (mal), lines (etikette yazacaklar), top (öne çıkar), out (tırın dışında)}
+  // Blok: {id, x,y,z,dx,dy,dz, nx,ny,nz, col, st, label (adım no), key (mal), lines (etikette yazacaklar), top (öne çıkar), out (tırın dışında), rnd (yuvarlak mal: eksen 0 boy, 1 en)}
   function create(opts) {
     var canvas = opts.gl, gl = null;
     try { gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: !!opts.keep }); } catch (e) { gl = null; }
@@ -359,12 +390,12 @@ var Viewer3D = (function () {
       return [(q[0] / q[3] + 1) / 2 * S.w, (1 - q[1] / q[3]) / 2 * S.h];
     }
     function occluded(p, v, self) {
-      var o = [p[0] + v[0] * 0.4, p[1] + v[1] * 0.4, p[2] + v[2] * 0.4];
+      var o = [p[0] + v[0] * 0.4, p[1] + v[1] * 0.4, p[2] + v[2] * 0.4], far = [p[0] + v[0] * 2e4, p[1] + v[1] * 2e4, p[2] + v[2] * 2e4], w = [-v[0], -v[1], -v[2]];
       for (var i = 0; i < S.blocks.length; i++) {
         var q = S.blocks[i];
         if (q === self || (self.top && !q.top)) continue;
-        var t = rayBox(o, v, q);
-        if (t !== null) return true;
+        // öne çıkarılan mal en son çizilir: arkada dursa da öbür malların üstünü örter
+        if (rayBox(q.top && !self.top ? far : o, q.top && !self.top ? w : v, q) !== null) return true;
       }
       return false;
     }
@@ -864,7 +895,7 @@ var Viewer3D = (function () {
       list.forEach(function (b) { (b.top ? up : lo).push(b); });
       S.blocks = list; S.lab = null;
       var a = blocksGeo(lo.concat(up));
-      gl.bindBuffer(gl.ARRAY_BUFFER, bufB); gl.bufferData(gl.ARRAY_BUFFER, a, gl.DYNAMIC_DRAW); nB = a.length / STRIDE; nTop = up.length * 36;
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufB); gl.bufferData(gl.ARRAY_BUFFER, a, gl.DYNAMIC_DRAW); nB = a.length / STRIDE; nTop = up.reduce(function (t, b) { return t + b.verts; }, 0);
     }
     function pileOf(list) {
       var p = null, n = 0;
@@ -900,8 +931,8 @@ var Viewer3D = (function () {
       fontsReady: function () { TW = {}; TWn = 0; S.lab = null; invalidate(); },
       // Ekranda yazan mal etiketleri (denetim için): yüzde duranlar ve kutudan çizgiyle çıkanlar
       labelled: function () { return !S.names ? { on: [], calls: [] } : S.lab ? { on: S.lab.st.map(function (c) { return { id: c.b.id, key: c.b.key, t: c.L.t }; }), calls: S.lab.calls.map(function (c) { return { key: c.key, t: c.t, hid: c.hid }; }) } : null; },
-      // Ekran kartına gönderilenin dökümü (denetim için): çizilen her blok ve köşe sayısı (blok başına 36)
-      drawn: function () { return { verts: nB, blocks: S.blocks.map(function (b) { return { id: b.id, key: b.key, n: b.nx * b.ny * b.nz, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: b.col, label: b.label, out: b.out || 0 }; }) }; },
+      // Ekran kartına gönderilenin dökümü (denetim için): çizilen her blok ve köşe sayısı (kutu blokta 36, yuvarlak malda parça başına 12 × kenar)
+      drawn: function () { return { verts: nB, blocks: S.blocks.map(function (b) { return { id: b.id, key: b.key, n: b.nx * b.ny * b.nz, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: b.col, label: b.label, out: b.out || 0, rnd: b.rnd == null ? null : b.rnd, verts: b.verts }; }) }; },
       setTags: function (on) { S.tags = !!on; invalidate(); },
       setView: setView,
       view: function () { return S.view; },

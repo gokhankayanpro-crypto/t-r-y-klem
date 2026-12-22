@@ -72,6 +72,12 @@ function visible(b) {
   if (ST.ui.upTo && b.step > ST.ui.upTo) return false;
   return true;
 }
+// Yuvarlak malın (rulo, top) ekseni: 0 dorse boyunca, 1 enine; öbür mallarda null
+function rodAxis(b) {
+  var it = itemOf(b.item);
+  if (!it || it.shape !== 'silindir') return null;
+  return Math.abs(b.dx / b.nx - num(it.l) - Math.max(0, num(it.pay))) < 0.51 ? 0 : 1;
+}
 // Etikette yazacaklar: seçilen alanlardan dolu olanlar (hiçbiri dolu değilse malın türü)
 function labelLines(it, n, L) {
   var f = gor().f, a = [];
@@ -109,7 +115,7 @@ function syncViewer(blocks, bad) {
   function push(b, out) {
     var it = itemOf(b.item), top = !!foc && b.item === foc;
     if (!it) return;
-    list.push({ id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: itemCol(b.item, map),
+    list.push({ id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, rnd: rodAxis(b), col: itemCol(b.item, map),
       st: sel ? (b.id === sel ? (bad ? 4 : 2) : 1) : foc ? (top ? 0 : 1) : 0, top: top, label: out ? null : b.step, key: (out ? 'out:' : '') + b.item, out: out ? b.n : 0,
       lines: out ? labelLines(it, 0).slice(0, 2) : labelLines(it, q ? b.n : 0) });
   }
@@ -149,7 +155,7 @@ function drawFlat() {
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   var x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
   var map = shadeMap(), t = truckIn(ST.model);
-  var data = { truck: t, blocks: ST.plan.blocks, vis: visible, colorOf: function (b) { return hexOf(itemCol(b.item, map)); }, label: function (b) { return g.names ? (g.nums ? b.step + ' ' : '') + itemName(itemOf(b.item)) : b.step; } };
+  var data = { truck: t, blocks: ST.plan.blocks, vis: visible, rnd: rodAxis, colorOf: function (b) { return hexOf(itemCol(b.item, map)); }, label: function (b) { return g.names ? (g.nums ? b.step + ' ' : '') + itemName(itemOf(b.item)) : b.step; } };
   var st = { floor: hexOf(ST.pal.floor), frame: ST.pal.ink, line: 'rgba(0,0,0,.8)', ink: ST.pal.ink, mute: ST.pal.ink3, font: ST.pal.font, nums: g.nums || g.names, caps: true, ruler: false, hi: ST.ui.sel };
   var top = 46, hh = (h - top - 16) / 2;
   Draw2D.view(x, 'top', { x: 12, y: top, w: w - 24, h: hh }, data, st);
