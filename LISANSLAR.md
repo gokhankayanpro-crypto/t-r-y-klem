@@ -1,6 +1,6 @@
 # Üçüncü taraf parçalar
 
-Uygulama aşağıdaki hazır parçaları kullanır. Hiçbiri değiştirilmedi; `zxing/reader.js` dosyasının başına yalnızca lisans satırı eklendi.
+Uygulama aşağıdaki hazır parçaları kullanır. Davranışları değiştirilmedi. `zxing/reader.js` dosyasının başına lisans satırı eklendi; `lib/xlsx.full.min.js` içindeki ham denetim karakterleri `\xNN` biçiminde yazıldı, çünkü bazı sunucular dosyayı metin saymıyordu.
 
 | Parça | Nerede | Ne işe yarar | Lisans |
 | --- | --- | --- | --- |
