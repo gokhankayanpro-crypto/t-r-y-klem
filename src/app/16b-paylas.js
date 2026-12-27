@@ -168,7 +168,7 @@ function openShare() {
   if (busyNote()) return;
   var ad = ST.model.name || 'Plan';
   planLink().then(function (r) {
-    var gonder = typeof navigator.share === 'function', foto = FOTO.list.length > 0;
+    var gonder = !window.claude && typeof navigator.share === 'function', foto = FOTO.list.length > 0;
     PAYLAS = { ad: ad, url: r.url };
     openModal(dlg('Planı gönder', (r.kare ? '<div class="qr-b">' + Karekod.svg(r.kare, esc(ad) + ' planının karekodu') + '<p>Karşıdaki kişi telefonunun kamerasını kareye tutup çıkan bağlantıya dokunsun. Plan açılır, bir şey kurması gerekmez.</p></div>'
       : '<p class="note">Bu planda karekoda sığmayacak kadar çok mal var. Bağlantıyla gönderin.</p>') +
