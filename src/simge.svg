@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<!-- Yandan dorse: içi duraklara göre renkli yükle dolu. Zemin TIR levhasının mavisi. -->
+<path fill="#0b4ea2" d="M0 0h512v512H0z"/>
+<g transform="translate(256 262)">
+<path fill="none" stroke="#fff" stroke-width="22" stroke-linejoin="round" d="M-172-112h344v184h-344z"/>
+<path fill="#eb6834" d="M-150-26h84v76h-84z"/><path fill="#ffc53d" d="M-150-90h84v54h-84z"/>
+<path fill="#3ecf96" d="M-56-90h100v140h-100z"/>
+<path fill="#9cc7ff" d="M54-2h96v52h-96z"/><path fill="#fff" d="M54-58h96v46h-96z"/>
+<path fill="#fff" d="M-128 72h20v52h-20zM-142 118h48v14h-48z"/>
+<g fill="#fff"><circle cx="66" cy="112" r="36"/><circle cx="148" cy="112" r="36"/></g>
+<g fill="#0b4ea2"><circle cx="66" cy="112" r="13"/><circle cx="148" cy="112" r="13"/></g>
+</g>
+</svg>

@@ -143,6 +143,7 @@ function doSave(quiet) {
     var due = ok && !quiet ? bkDue() : '';
     toast(ok ? 'Kaydedildi: ' + m.name + (due ? '. ' + due : '') : 'Cihaz belleğine yazılamadı. Kayıt yalnızca sayfa açıkken durur.', due ? 6500 : 3200);
   }
+  return ok;
 }
 // Yedek hatırlatması: bu cihazda 3 ya da daha çok kayıtlı plan varken 30 günden uzun süre yedek alınmadıysa, günde en çok bir kez
 function bkDue() {
@@ -563,6 +564,13 @@ var ACT = {
   archive: function () { openArchive(); },
   archDays: function (el) { ARCH.days = +el.getAttribute('data-k'); $('dlgB').innerHTML = archHtml(); },
   archGo: function () { archGo(); },
+  sharePlan: function () { openShare(); },
+  shareLink: function () {
+    var p = PAYLAS;
+    navigator.share({ title: p.ad, text: 'Yükleme planı: ' + p.ad, url: p.url }).then(null, function (e) { if (!e || e.name !== 'AbortError') ACT.copyLink(); });
+  },
+  copyLink: function () { copyText('Plan bağlantısı', PAYLAS.url, 'Bağlantı kopyalandı. Mesaja yapıştırıp gönderin.'); },
+  install: function () { var k = KUR; KUR = null; if (k) k.prompt(); renderKayitlar(); },
   copyCode: function () { copyText('Plan kodu', planCode(), 'Plan kodu kopyalandı. Mesaja yapıştırıp gönderin.'); },
   copyTpls: function () {
     var c = tplCode();
@@ -571,7 +579,8 @@ var ACT = {
   },
   // Tek yapıştırma yeri: plan kodu planı açar, kayıtlı mallar kodu kayıtları bu cihaza ekler
   pasteCode: function () {
-    askText('Gelen kodu yapıştır', 'Size gönderilen plan kodu ya da kayıtlı mallar kodu', '', 'Tamam', function (v) {
+    askText('Gelen kodu yapıştır', 'Size gönderilen bağlantı, plan kodu ya da kayıtlı mallar kodu', '', 'Tamam', function (v) {
+      if (LINK_RE.test(v)) { openLink(v); return; }
       var list = readTplCode(v), o = list ? null : readCode(v);
       if (list) {
         if (!list.length) { toast('Kodda kayıtlı mal yok.', 4500); return; }
@@ -843,8 +852,13 @@ function goFlat() {
   $('gl').hidden = true; $('viewSeg').hidden = true; $('resetBtn').hidden = true;
   renderBanner();
 }
+// Telefonun durum çubuğu ve kurulu pencerenin başlığı sayfayla aynı renkte olsun
+function themeColor() {
+  var c = getComputedStyle(document.documentElement).getPropertyValue('--panel').trim();
+  Array.prototype.forEach.call(document.querySelectorAll('meta[name="theme-color"]'), function (m) { m.setAttribute('content', c); });
+}
 function onTheme() {
-  readPal();
+  readPal(); themeColor();
   if (ST.viewer) ST.viewer.setPalette(glPal());
   syncViewer(); renderYuk();
 }
@@ -852,7 +866,7 @@ function init() {
   try { document.documentElement.setAttribute('lang', 'tr'); } catch (e) {}
   fillIcons(document);
   applyTheme(themePref());   // seçilen görünüm renkler okunmadan önce uygulanır
-  readPal();
+  readPal(); themeColor();
   Store.init();
   $('namesBtn').setAttribute('aria-pressed', gor().names);
   var d = Store.draft(), manual = null;
@@ -871,7 +885,7 @@ function init() {
     if (nd > 0 && first) { goTab('yukleme', true); setStep(first.step); toast('Kaldığınız yerden devam: adım ' + first.step + ' / ' + bl.length, 4200); }
   })();
   // İndirilen dosya bazı açılış yollarında (ör. mesajdan "aç") tarayıcı belleğine yazamaz: kullanıcı kaybolacak planı baştan bilsin.
-  if (!window.claude && !Store.canKeep()) toast('Bu açılışta tarayıcı kayıt tutmuyor: plan sayfa kapanınca silinir. PDF alın ya da plan kodunu kopyalayın.', 9000);
+  if (!window.claude && !Store.canKeep()) toast('Bu açılışta tarayıcı kayıt tutmuyor: plan sayfa kapanınca silinir. PDF alın ya da Planlar\'dan planı kendinize gönderin.', 9000);
 
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
@@ -889,6 +903,9 @@ function init() {
   document.addEventListener('visibilitychange', function () { if (document.hidden) { runLater(); halfSave(); } });
   window.addEventListener('pagehide', function () { runLater(); halfSave(); });
   halfRestore();
+  kurBasla();
+  linkFromHash();
+  window.addEventListener('hashchange', linkFromHash);
   Store.onChange(function () {
     renderKayitlar();
     var a = document.activeElement, sd = $('sheet-dorse');
@@ -902,7 +919,7 @@ function init() {
     new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   } catch (e) {}
   try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { if (ST.viewer) ST.viewer.fontsReady(); syncViewer(); }); } catch (e) {}
-  window.__tir = { ST: ST, E: E, Store: Store, recalc: recalc, renderAll: renderAll, setStep: setStep, reportData: reportData, rep: function () { return REP; }, code: planCode, check: listCheck };
+  window.__tir = { ST: ST, E: E, Store: Store, recalc: recalc, renderAll: renderAll, setStep: setStep, reportData: reportData, rep: function () { return REP; }, code: planCode, link: planLink, check: listCheck };
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 

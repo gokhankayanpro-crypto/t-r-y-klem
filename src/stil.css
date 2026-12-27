@@ -332,6 +332,9 @@ textarea.in{height:auto;padding:10px 12px;line-height:1.4;resize:vertical;font-s
 .goodsl .pk span{display:block}
 .goodsl .pk b{font-weight:600;color:var(--ink)}
 .note{font-size:14.5px;line-height:1.4;background:var(--fill);border-radius:var(--r);padding:10px 12px}
+.qr-b{display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
+.qr-b p{max-width:42ch;font-size:15.5px;line-height:1.4}
+.qr{display:block;width:min(100%,400px);height:auto;border-radius:var(--r)}
 .note.b{background:var(--bad-bg);color:var(--bad-ink)}
 .bk-last,.k-use{font-size:14.5px;color:var(--ink-2)}
 .k-use.w{color:var(--warn);font-weight:600}

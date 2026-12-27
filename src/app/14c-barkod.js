@@ -150,6 +150,8 @@ function onPhoto(file) {
   readPhoto(file).then(function (r) { photoDone(cam, r.codes, r.engine); }, function () { photoDone(cam, null, true); });
 }
 function photoDone(cam, codes, engine) {
+  var plan = (codes || []).filter(function (c) { return LINK_RE.test(c.text); })[0];
+  if (plan) { openLink(plan.text); return; }   // etiket değil, başka telefondaki planın karekodu okutuldu
   var list = codesOf(codes), none = 'Etiketi daha yakından, düz ve net çekip yeniden deneyin ya da kodu elle yazın.', off = 'Kodu elle yazın ya da el okuyucusu kullanın.';
   if (cam.mode === 'scan') {
     if (!SCAN || cam.s !== SCAN || cam.job !== SCAN.job) return;   // pencere bu arada kapandı ya da yeni bir fotoğraf çekildi

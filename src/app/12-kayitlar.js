@@ -2,7 +2,7 @@
 function storeNote() {
   var s = Store.status();
   if (s.state !== 'cloud') return Store.canKeep() ? 'Kayıtlar bu cihazda, tarayıcının belleğinde saklanıyor; tarayıcı verisi silinirse kaybolur. Aşağıdaki Yedek bölümünden ara ara yedek dosyası alın.'
-    : 'Bu açılışta tarayıcı kayıt tutmuyor: kayıtlar sayfa kapanınca silinir. Saklamak için aşağıdaki plan kodunu kopyalayıp kendinize mesaj atın.';
+    : 'Bu açılışta tarayıcı kayıt tutmuyor: kayıtlar sayfa kapanınca silinir. Saklamak için Planı gönder ile bağlantıyı kendinize gönderin.';
   if (!s.canWrite) return 'Bu görünümde hesaba kayıt yazılamıyor: kaydettikleriniz yalnızca bu cihazda kalır. Ara ara yedek dosyası alın.';
   // hesaba yazılamayan kayıt: çok büyük plan (256 KB üstü) ya da hesaptaki kayıt yeri dolu
   if (s.err === 'invalid_argument') return 'Bir kayıt hesaba yazılamayacak kadar büyük (çok kalemli plan); o kayıt yalnızca bu cihazda duruyor. Yedek dosyası alın.';
@@ -31,16 +31,16 @@ function planListHtml() {
       '<button class="ib" data-act="delRec" data-col="plans" data-id="' + esc(p.id) + '" title="Sil" aria-label="Sil">' + ic('trash') + '</button></div></li>';
   }).join('') + '</ul>' + (hit.length > 40 ? '<p class="help">' + (hit.length - 40) + ' plan daha var; aramayı daraltın.</p>' : '');
 }
-// Bu cihazda kayıtların tuttuğu yer (karakter); tarayıcıların çoğu yaklaşık 5 milyon karaktere izin verir
+// Bu cihazda kayıtların tuttuğu yer (karakter); tarayıcıların çoğu yaklaşık 5 milyon karaktere izin verir. Sınır aynı adresteki öbür uygulamalarla ortaktır: hepsi sayılır.
 var STORE_CAP = 5e6;
 function storeUse() {
   var n = 0;
-  try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('tir.v2.') === 0) n += k.length + (localStorage.getItem(k) || '').length; } } catch (e) {}
+  try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k) n += k.length + (localStorage.getItem(k) || '').length; } } catch (e) {}
   return n;
 }
 function kayitHtml() {
   var plans = Store.list('plans'), tpls = Store.list('templates'), trucks = Store.list('trucks'), th = themePref(), TH = [['auto', 'Otomatik'], ['light', 'Açık'], ['dark', 'Koyu']];
-  var h = '<div class="row"><button class="btn primary" data-act="newPlan">' + ic('plus') + 'Yeni plan</button><button class="btn" data-act="pasteCode">' + ic('download') + 'Kod ile aç</button></div>';
+  var h = '<div class="row"><button class="btn primary" data-act="newPlan">' + ic('plus') + 'Yeni plan</button><button class="btn" data-act="sharePlan">' + ic('upload') + 'Planı gönder</button></div>';
   h += '<div class="stack"><h3 class="h-sub">Kayıtlı planlar</h3>' + (plans.length > 3 ? '<div class="fld"><label for="kSearch" class="sr">Planlarda ara</label><input class="in" id="kSearch" type="search" value="' + esc(KQ) + '" placeholder="Ara: plan, durak, mal, kod, firma, plaka" autocomplete="off"></div>' : '') +
     '<div id="kPlans">' + planListHtml() + '</div><p class="help">' + esc(storeNote()) + '</p></div>';
   var last = num(Store.pref('bkLast')), days = last > 0 ? Math.floor((Date.now() - last) / 864e5) : -1, use = storeUse(), pct = Math.round(use / STORE_CAP * 100);
@@ -51,14 +51,16 @@ function kayitHtml() {
   }).join('') + '</ul>' : '<p class="help">Araç ölçülerini <b>Dorse</b> bölümünden kaydedebilirsiniz.</p>');
   h += foldBox('kYed', 'Yedek', days < 0 ? 'alınmadı' : days === 0 ? 'bugün alındı' : days + ' gün önce', '<p class="help">Planlar, kayıtlı mallar, dorse tipleri ve firma bilgisi tek dosyaya yazılır. Dosyayı kendinize e-postayla gönderin ya da buluta koyun. Geri yüklerken bu cihazdaki kayıtlar silinmez. Yükleme fotoğrafları yedeğe girmez.</p>' +
     '<div class="row"><button class="btn sm" data-act="backup">' + ic('download') + 'Yedek indir</button><button class="btn sm" data-act="restore">' + ic('upload') + 'Yedeği geri yükle</button></div>');
-  h += foldBox('kAkt', 'Başka telefona aktar', '', '<p class="help">Kodu kopyalayıp mesajla gönderin. Karşı taraf bu pencerede <b>Kod ile aç</b> deyip yapıştırır.</p>' +
-    '<div class="row"><button class="btn sm" data-act="copyCode">' + ic('copy') + 'Açık planın kodu</button><button class="btn sm" data-act="copyTpls">' + ic('copy') + 'Kayıtlı malların kodu</button></div>');
+  h += foldBox('kAkt', 'Kodla aktar', '', '<p class="help">Kayıtlı mallar kodla taşınır. Bağlantı açılamayan yerde plan da kodla gönderilebilir: kodu mesajla yollayın, karşı taraf <b>Gelen kodu aç</b> deyip yapıştırsın.</p>' +
+    '<div class="row"><button class="btn sm" data-act="pasteCode">' + ic('download') + 'Gelen kodu aç</button><button class="btn sm" data-act="copyTpls">' + ic('copy') + 'Kayıtlı malların kodu</button><button class="btn sm" data-act="copyCode">' + ic('copy') + 'Açık planın kodu</button></div>');
   // bellek: tarayıcının kayıt yeri sınırlı; dolmaya yaklaşınca eski planlar dosyaya taşınır
   h += foldBox('kBel', 'Bellek', '%' + pct + ' dolu', '<div class="k-use' + (pct >= 70 ? ' w' : '') + '">' + (use < 1e5 ? 'Kayıtlar çok az yer tutuyor.' : 'Kayıtlar yaklaşık ' + NF1.format(use / 1e6) + ' MB yer tutuyor; tarayıcının sınırı yaklaşık 5 MB.') + (pct >= 70 ? ' Sınıra yaklaştı: eski planları dosyaya taşıyın.' : '') + '</div>' +
     '<div class="meter' + (pct >= 85 ? ' bad' : '') + '"><i style="width:' + Math.min(100, pct) + '%"></i></div>' +
     '<div class="row"><button class="btn sm" data-act="archive"' + (plans.length ? '' : ' disabled') + '>' + ic('download') + 'Eski planları dosyaya taşı</button></div>', pct >= 70);
   h += foldBox('kGor', 'Görünüm', TH.filter(function (o) { return o[0] === th; })[0][1].toLocaleLowerCase('tr-TR'), '<div class="fld"><div class="seg full" role="group" aria-label="Görünüm">' +
-    TH.map(function (o) { return '<button type="button" data-act="setTheme" data-k="' + o[0] + '" aria-pressed="' + (th === o[0]) + '">' + o[1] + '</button>'; }).join('') + '</div><div class="hint">Otomatik, telefonun ayarına uyar. Açık görünüm güneş altında daha rahat okunur.</div></div>') + '</div>';
+    TH.map(function (o) { return '<button type="button" data-act="setTheme" data-k="' + o[0] + '" aria-pressed="' + (th === o[0]) + '">' + o[1] + '</button>'; }).join('') + '</div><div class="hint">Otomatik, telefonun ayarına uyar. Açık görünüm güneş altında daha rahat okunur.</div></div>');
+  if (!kuruluMu()) h += foldBox('kKur', 'Telefona ekle', '', kurHtml());
+  h += '</div>';
   return h;
 }
 

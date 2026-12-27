@@ -10,23 +10,30 @@ Tır ve konteyner yükünü planlayan, telefonda ve bilgisayarda çalışan tek 
 - **Adım adım yükleme.** Hangi mal hangi sırayla, nereye, kaç yan yana ve kaç kat dizilecek; yüklenen adım işaretlenir, fotoğrafı eklenir.
 - **Yükleme başladıktan sonra liste değişirse** yüklenen mallar yerinde kalır, yeni mal kalan boşluğa dizilir.
 - **Denetimler.** Yük limiti, çeki pimi ve aks yükü, sağ-sol denge, ezilme, devrilme, indirme sırası, kapıdan geçme, arkada kalan boşluk, tahmini kayış sayısı.
+- **Plan bağlantıyla ya da karekodla gider.** "Planlar › Planı gönder" açık planın karekodunu gösterir: karşıdaki telefonun kamerası kareye tutulunca plan orada aynı yerleşimle açılır. Aynı bağlantı mesajla da gönderilir. Planın tamamı bağlantının içindedir, hiçbir yere yüklenmez; bağlantıyı alan planı görür.
+- **Telefona eklenir, internetsiz açılır.** Excel ve barkod okuma da internetsiz çalışır.
 - **Barkod, Excel, PDF.** Koddan malın ölçüleri kendiliğinden gelir. Excel listesi okunur, Excel ve PDF çıkar. Rapor Türkçe, İngilizce ve Rusçadır.
 
 Kayıtlar cihazda, tarayıcının belleğinde durur; tarayıcı verisi silinirse kaybolur. Ara ara Planlar penceresinden yedek dosyası alın. Uygulama Claude içinde açılırsa ve izin varsa kayıtlar hesaptaki kopyayla da eşitlenir.
 
 ## Açmak
 
-`index.html` dosyasını tarayıcıda açın. Excel ve barkod için `lib` ve `zxing` klasörleri aynı yerde durmalıdır.
+**https://gokhankayanpro-crypto.github.io/t-r-y-klem/**
+
+Telefonda bu adresi açıp "Planlar › Telefona ekle" bölümünden ana ekrana ekleyin. İnternetsiz kullanmak için sayfanın internet varken bir kez açılmış olması yeter. Yeni sürüm gelince ekranda "Yenile" düğmesi çıkar; kayıtlar yerinde kalır.
+
+Sitesiz kullanmak için `index.html` dosyasını tarayıcıda açın. Excel ve barkod için `lib` ve `zxing` klasörleri aynı yerde durmalıdır.
 
 ## Geliştirmek
 
-Sayfa `src` klasöründeki parçalardan kurulur; `index.html` elle değiştirilmez.
+Sayfa `src` klasöründeki parçalardan kurulur; `index.html` ve `sw.js` elle değiştirilmez.
 
 ```
-node derle.mjs              # src → index.html
+node derle.mjs              # src → index.html, sw.js
 node test/motor.cjs 1 60    # yerleştirme hesabı: rastgele yükler, bağımsız denetleyici
 node test/ekran.mjs         # gerçek tarayıcıda senaryolar (Playwright ve Chromium ister)
 node test/rastgele.mjs      # gelişigüzel basışlar, her adımda liste ile 3 boyutlu karşılaştırılır
+git push origin main:gh-pages   # yayınlar: site gh-pages dalından çıkar
 ```
 
 | Dosya | İçindeki |
@@ -35,6 +42,9 @@ node test/rastgele.mjs      # gelişigüzel basışlar, her adımda liste ile 3 
 | `src/sahne3d.js` | 3 boyutlu görünüm ve üstündeki etiketler |
 | `src/cizim2d.js`, `src/rapor.js` | Üstten ve yandan çizim, A4 rapor, PDF |
 | `src/depo.js` | Kayıtların saklanması |
+| `src/karekod.js` | Karekod (QR) çizimi |
+| `src/app/16b-paylas.js` | Planı bağlantıya sığdırma ve açma, telefona ekleme |
+| `src/sw.js`, `manifest.webmanifest`, `simge/` | İnternetsiz açılma, kurulum bilgisi, simgeler (kaynağı `src/simge.svg`) |
 | `src/app/` | Ekranlar. Dosyalar ad sırasıyla birleşir. |
 | `test/denetle.cjs` | Planı baştan sayan ve ölçen bağımsız denetleyici |
 | `test/ornek/` | Uygulamanın önceki sürümlerinden alınmış örnek kayıtlar (mallar ve firmalar uydurmadır) |

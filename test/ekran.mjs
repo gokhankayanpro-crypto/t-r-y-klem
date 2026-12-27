@@ -12,21 +12,26 @@ const { check } = require('./denetle.cjs');
 const kok = join(dirname(fileURLToPath(import.meta.url)), '..'), CEK = process.env.EKRAN_RESIM || '';
 if (CEK) mkdirSync(CEK, { recursive: true });
 
-const TIP = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm' };
-const sunucu = http.createServer((q, r) => {
-  let y = decodeURIComponent(q.url.split('?')[0]); if (y.endsWith('/')) y += 'index.html';
-  const f = join(kok, normalize(y));
-  if (!f.startsWith(kok) || !existsSync(f) || statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
-  r.writeHead(200, { 'content-type': TIP[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); r.end(readFileSync(f));
-});
-await new Promise((ok) => sunucu.listen(0, '127.0.0.1', ok));
-const ADRES = 'http://127.0.0.1:' + sunucu.address().port + '/';
+const TIP = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
+// swEk: sw.js'in sonuna eklenecek yazı (yeni sürüm yayınlanmış gibi denemek için)
+async function sunucuAc() {
+  const o = { swEk: '' }, s = http.createServer((q, r) => {
+    let y = decodeURIComponent(q.url.split('?')[0]); if (y.endsWith('/')) y += 'index.html';
+    const f = join(kok, normalize(y));
+    if (!f.startsWith(kok) || !existsSync(f) || statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; }
+    r.writeHead(200, { 'content-type': TIP[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); r.end(y === '/sw.js' ? readFileSync(f, 'utf8') + o.swEk : readFileSync(f));
+  });
+  await new Promise((ok) => s.listen(0, '127.0.0.1', ok));
+  o.adres = 'http://127.0.0.1:' + s.address().port + '/'; o.kapat = () => new Promise((ok) => { s.close(ok); s.closeAllConnections(); });
+  return o;
+}
+const anaSunucu = await sunucuAc(), ADRES = anaSunucu.adres;
 const tarayici = await pw.chromium.launch({ args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
-const TEL = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'tr-TR' }, PC = { viewport: { width: 1440, height: 900 }, locale: 'tr-TR' };
+const TEL = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'tr-TR', serviceWorkers: 'block' }, PC = { viewport: { width: 1440, height: 900 }, locale: 'tr-TR', serviceWorkers: 'block' };
 
 class Ekran {
   constructor(ad) { this.ad = ad; this.hata = []; this.n = 0; }
-  async ac(cihaz = TEL, bellek, webglYok) {
+  async ac(cihaz = TEL, bellek, webglYok, adres = ADRES) {
     if (this.c) await this.c.close();
     this.c = await tarayici.newContext({ ...cihaz, acceptDownloads: true });
     if (webglYok) await this.c.addInitScript(() => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : g.call(this, t, ...a); }; });
@@ -34,7 +39,7 @@ class Ekran {
     this.p = await this.c.newPage();
     this.p.on('pageerror', (e) => this.hata.push('sayfa hatası: ' + (e.stack || e)));
     this.p.on('console', (m) => { if (m.type() === 'error') this.hata.push('konsol: ' + m.text()); });
-    await this.p.goto(ADRES, { waitUntil: 'load' });
+    await this.p.goto(adres, { waitUntil: 'load' });
     await this.p.waitForFunction(() => window.__tir && window.__tir.ST.plan);
   }
   ol(kosul, ne) { this.n++; if (!kosul) this.hata.push(ne); }
@@ -42,6 +47,7 @@ class Ekran {
   // sayfadaki düğmeye kaydırmadan, doğrudan basar (görünürlüğü ayrıca denetlenen düğmeler için)
   bas0(s) { return this.p.evaluate((q) => { const e = document.querySelector(q); if (!e) throw new Error('yok: ' + q); e.click(); }, s); }
   yaz(s, v) { return this.p.fill(s, String(v)); }
+  kat(id) { return this.p.evaluate((i) => { document.getElementById(i).open = true; }, id); }
   async bekleHesap() { await this.p.waitForFunction(() => !window.__tir.ST.plan.busy, null, { timeout: 30000 }); }
   async resim(ad) { if (CEK) await this.p.screenshot({ path: join(CEK, this.ad + '-' + ad + '.png') }); }
   async mal(o, ek = {}) {
@@ -202,9 +208,93 @@ const SENARYO = {
     e.ol(JSON.stringify(sirali.map(sade(eski))) === JSON.stringify(g.model.items.map(sade(g.model))), 'gidiş dönüşte liste değişti:\n' + sirali.map(sade(eski)).join('\n') + '\n→\n' + g.model.items.map(sade(g.model)).join('\n'));
   },
 
+  // Plan bağlantıyla ve karekodla başka telefona gider; orada aynı listeyle, aynı yerleşimle açılır
+  async baglanti(e) {
+    const sirali = (o) => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((a) => [a, v[a]])) : v));
+    const oz = (d) => { const no = (id, l) => l.findIndex((x) => x.id === id), m = d.model;
+      return sirali({ ad: m.name, dorse: m.truck, sefer: m.trip, kural: m.rules, durak: m.stops.map((x) => [x.name, x.code, x.c]), mal: m.items.map((x) => ({ ...x, id: 0, stop: no(x.stop, m.stops) })),
+        blok: d.plan.blocks.map((b) => ({ ...b, id: d.plan.done[b.id] ? 'yüklendi' : 0, item: no(b.item, m.items) })), sigmayan: d.plan.unplaced.map((u) => [no(u.item, m.items), u.qty]), elle: !!d.plan.manual }); };
+    const link = () => e.p.evaluate(() => __tir.link().then((r) => ({ url: r.url, v: r.kare && r.kare.v }))), toast = () => e.p.textContent('#toast');
+    await e.ac(); await e.mal({ ...YENI, ad: 'Şişe "cam" & kapak İĞÜ', pay: 1 }, { durak: 1 });
+    await e.p.evaluate(() => { const m = __tir.ST.model; m.name = 'Ekim çıkışı'; m.truck.W = 248; m.truck.side = true; m.trip.plaka = '20 ABC 123'; m.trip.surucu = 'Deneme Sürücü'; m.items[0].note = 'Üstü ıslanmasın'; m.items[1].adrUn = '1950'; m.items[1].adrCls = '3'; m.items[2].kat = 3; __tir.recalc(); __tir.renderAll(); });
+    let d = await e.bir('gönderilecek plan'), l = await link(); e.ol(l.url.startsWith(ADRES + '#p=1') && l.url.length < 1200, 'bağlantı ' + l.url.length + ' karakter: ' + l.url.slice(0, 60)); e.ol(l.v > 0 && l.v < 20, 'karekod sürümü ' + l.v);
+    // ekrandaki karekodu, uygulamanın kendi okuyucusu ekran görüntüsünden okur
+    await e.bas('[data-act="records"]'); await e.bas('[data-act="sharePlan"]'); await e.p.waitForSelector('svg.qr'); await e.resim('gonder');
+    const png = await e.p.locator('svg.qr').screenshot(), foto = { name: 'kare.png', mimeType: 'image/png', buffer: png };
+    e.ol(await e.p.locator('.dlg-f .btn.primary').count() === 1, 'gönderme düğmesi yok');
+    // kare başka telefonda barkod penceresinden okutulur: etiket sanılmaz, plan açılır
+    await e.ac(); await e.bas('[data-act="scan"]'); await e.bas('[data-act="sampleKeep"]'); const [sec] = await Promise.all([e.p.waitForEvent('filechooser'), e.bas('[data-act="scanGal"]')]); await sec.setFiles(foto);
+    await e.p.waitForFunction(() => __tir.ST.model.name === 'Ekim çıkışı', null, { timeout: 40000 }); let g = await e.bir('karekodla gelen plan'); e.ol(oz(g) === oz(d), 'karekodla gelen plan aynı değil');
+    // bağlantıya dokunulur
+    await e.ac(TEL, null, false, l.url); await e.p.waitForFunction(() => __tir.ST.model.name === 'Ekim çıkışı'); g = await e.bir('bağlantıyla gelen plan'); e.ol(oz(g) === oz(d), 'bağlantıyla gelen plan aynı değil'); await e.resim('geldi');
+    e.ol(await e.p.evaluate(() => location.hash) === '', 'bağlantı adreste kaldı'); e.ol(/Plan açıldı: Ekim çıkışı/.test(await toast()) && await e.p.evaluate(() => document.getElementById('saveBtn').classList.contains('dirty')), 'kaydedilmesi gerektiği görünmüyor');
+    await e.p.reload(); await e.p.waitForFunction(() => window.__tir && __tir.ST.plan && __tir.ST.model.name === 'Ekim çıkışı'); g = await e.bir('yenilenince'); e.ol(oz(g) === oz(d), 'yenilenince plan değişti');
+    // kaydedilmemiş plan açıkken ikinci bağlantı: önce soru, sonra eski plan kaydedilip yenisi açılır
+    const kare = await e.p.evaluate(() => { const m = __tir.ST.model; m.name = 'İkinci plan'; m.id = 'pikinci'; __tir.renderAll(); return __tir.link(); }); await e.p.evaluate(() => { __tir.ST.model.name = 'Ekim çıkışı'; __tir.ST.model.id = 'pilk'; __tir.renderAll(); });
+    await e.p.evaluate((u) => { location.hash = u.split('#')[1]; }, kare.url); await e.p.waitForSelector('[data-act="confirmOk"]'); e.ol(/"İkinci plan" açılmadan önce ekrandaki "Ekim çıkışı" planı kaydedilir/.test(await e.p.textContent('#modal')), 'soru yazısı'); await e.resim('soru');
+    await e.bas('[data-act="confirmOk"]'); await e.p.waitForFunction(() => __tir.ST.model.name === 'İkinci plan'); e.ol(await e.p.evaluate(() => __tir.Store.list('plans').map((x) => x.name).join()) === 'Ekim çıkışı', 'önceki plan kaydedilmedi');
+    await e.bas('[data-act="save"]'); await e.p.evaluate((u) => { location.hash = u.split('#')[1]; }, l.url); await e.p.waitForFunction(() => __tir.ST.model.name === 'Ekim çıkışı'); e.ol(await e.p.locator('#modal').isHidden(), 'kayıtlı plan için gereksiz soru');
+    // elle düzeltilmiş, yüklemesi başlamış plan: yeri değişen blok ve "yüklendi" işareti de gider
+    await e.ac(PC); await e.mal({ ...YENI, adet: 900 }, { durak: 2 }); await e.p.evaluate(() => { __tir.setStep(1); document.querySelector('[data-act="done"]').click(); __tir.setStep(__tir.ST.plan.blocks.length); document.querySelector('[data-act="slide"][data-d="1,0"]').click(); __tir.setStep(0); });
+    d = await e.bir('yarısı yüklenmiş plan', { sira: false }); e.ol(d.plan.manual && Object.keys(d.plan.done).length === 1 && d.plan.unplaced.length > 0, 'deneme planı beklendiği gibi değil'); l = await link();
+    await e.ac(PC, null, false, l.url); await e.p.waitForFunction(() => __tir.ST.plan.manual); g = await e.bir('yarısı yüklenmiş plan geldi', { sira: false }); e.ol(oz(g) === oz(d), 'elle düzen ya da yüklendi işareti gelmedi');
+    // sıkıştırma payıyla dizilmiş koli
+    await e.ac(); await e.p.evaluate(() => { const m = __tir.ST.model; m.name = 'Sıkışık'; m.truck.tol = 5; m.items = [Object.assign(m.items[0], { l: 61, w: 61, h: 48, qty: 200 })]; __tir.recalc(); __tir.renderAll(); }); d = await e.bir('sıkışık plan'); e.ol(d.plan.blocks.some((b) => b.sq), 'sıkışık blok yok'); l = await link();
+    await e.ac(TEL, null, false, l.url); await e.p.waitForFunction(() => __tir.ST.model.name === 'Sıkışık'); g = await e.bir('sıkışık plan geldi'); e.ol(oz(g) === oz(d), 'sıkışık yerleşim aynı gelmedi');
+    // mesajın içinden yapıştırma: çevresinde yazı var, satıra bölünmüş
+    const yapistir = async (k) => { await e.bas('[data-act="records"]'); await e.kat('kAkt'); await e.bas('[data-act="pasteCode"]'); await e.yaz('#askIn', k); await e.bas('[data-act="confirmOk"]'); };
+    await e.ac(); await yapistir('Merhaba, plan: ' + l.url + ' kolay gelsin.'); await e.p.waitForFunction(() => __tir.ST.model.name === 'Sıkışık'); await e.ac(); await yapistir(l.url.replace(/(.{70})/g, '$1\n')); await e.p.waitForFunction(() => __tir.ST.model.name === 'Sıkışık'); e.ol(true, '');
+    // yarım ve bozuk bağlantı: açıklama çıkar, ekrandaki plan durur
+    for (const u of [l.url.slice(0, -40), ADRES + '#p=1bozuk', ADRES + '#p=0' + Buffer.from('[2,1]').toString('base64url'), ADRES + '#P=1ZZZZ']) { await e.ac(TEL, null, false, u); await e.p.waitForFunction(() => /bağlantısı okunamadı/.test(document.getElementById('toast').textContent)); e.ol(await e.p.evaluate(() => __tir.ST.model.sample), 'bozuk bağlantı planı değiştirdi'); }
+    // sıkıştırması olmayan eski tarayıcı düz yazı gönderir
+    await e.ac(); await e.p.evaluate(() => { window.CompressionStream = undefined; }); l = await link(); e.ol(/#p=0/.test(l.url), 'düz bağlantı'); await e.ac(TEL, null, false, l.url); await e.p.waitForFunction(() => /Plan açıldı/.test(document.getElementById('toast').textContent)); await e.bir('sıkıştırmasız plan');
+    // her alan taşınıyor mu: yeni alan eklenip bağlantıya yazılmazsa burada yakalanır
+    const alan = await e.p.evaluate(() => { const m = __tir.ST.model, o = {}; m.items.forEach((i) => Object.keys(i).forEach((k) => { o[k] = 1; })); return [Object.keys(o).sort().join(), Object.keys(m.truck).sort().join(), Object.keys(m.trip).sort().join()]; });
+    e.ol(alan[0] === 'adrCls,adrUn,code,dik,firm,h,id,kat,kg,kind,l,name,note,pay,qty,shape,stop,ters,ustKg,ustYok,w,yan,yanMax,yon,zemin', 'mal alanları değişmiş, bağlantıya da ekleyin (src/app/16b-paylas.js): ' + alan[0]);
+    e.ol(alan[1] === 'H,L,W,ax,axMax,axOn,doorH,doorW,gapF,gapR,gapS,gapT,gross,kademe,kademeCm,kp,kpMax,lashOn,mu,name,side,stf,tare,tol,trTare' && alan[2] === 'dplaka,karne,muhur,plaka,sefer,surucu,tarih,tel', 'dorse ya da sefer alanları değişmiş, bağlantıya da ekleyin: ' + alan[1] + ' | ' + alan[2]);
+  },
+
+  // Karekod çizimi: her boyda örnek, uygulamadaki okuyucuyla geri okunur
+  async karekod(e) {
+    await e.ac(); await e.p.addScriptTag({ url: ADRES + 'zxing/reader.js' });
+    const r = await e.p.evaluate(async () => {
+      const w = new Uint8Array(await (await fetch('zxing/reader.wasm')).arrayBuffer()); await ZXingWASM.prepareZXingModule({ overrides: { wasmBinary: w }, fireImmediately: true });
+      const A = '0123456789ABCDEFGHIJKLMNOPQRSTUV', kotu = [], v = {}; let s = 7; const rn = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+      for (let n = 0; n < 2400; n = Math.ceil(n * 1.13) + 3) {
+        const duz = 'https://ornek.example/#P=', h = Array.from({ length: n }, () => A[Math.floor(rn() * 32)]).join(''), q = Karekod.yap(duz, h, 40), B = (q.n + 8) * 3; v[q.v] = 1; c.width = c.height = B; x.fillStyle = '#fff'; x.fillRect(0, 0, B, B); x.fillStyle = '#000';
+        q.m.forEach((k, i) => { if (k) x.fillRect((i % q.n + 4) * 3, (Math.floor(i / q.n) + 4) * 3, 3, 3); }); const o = await ZXingWASM.readBarcodes(x.getImageData(0, 0, B, B), { formats: ['QRCode'], maxNumberOfSymbols: 1 }); if (!o[0] || o[0].text !== duz + h) kotu.push(q.v + '/' + n);
+      }
+      return { kotu, say: Object.keys(v).length, siniri: Karekod.yap('a', 'A'.repeat(5000), 32) };
+    });
+    e.ol(!r.kotu.length, 'okunamayan karekod (sürüm/uzunluk): ' + r.kotu.join(' ')); e.ol(r.say > 20, 'yalnız ' + r.say + ' boy denendi'); e.ol(r.siniri === null, 'sığmayan yazı için boş dönmeli');
+    // çok kalemli plan: karekod yerine yazı, bağlantı yine çalışır
+    const satir = ['Durak;Mal kodu;Mal adı;Firma;Boy;En;Yükseklik;Adet;Kg']; for (let i = 0; i < 140; i++) satir.push(['Durak ' + (i % 6), 'K' + (i * 7919 % 100000), 'Mal ' + (i * 104729 % 99991).toString(36), 'Firma ' + i % 9, 20 + i * 7 % 60, 20 + i * 11 % 40, 20 + i * 13 % 50, 1 + i % 4, 1 + i % 23].join(';'));
+    await e.bas('[data-act="import"]'); await e.bas('[data-act="sampleNew"]'); await e.yaz('#impText', satir.join('\n')); await e.bas('[data-act="impParse"]'); await e.bas('[data-act="impApply"]'); const d = await e.bir('140 kalem');
+    await e.bas('[data-act="records"]'); await e.bas('[data-act="sharePlan"]'); await e.p.waitForSelector('[data-act="copyLink"]'); e.ol(await e.p.locator('svg.qr').count() === 0 && /karekoda sığmayacak kadar çok mal/.test(await e.p.textContent('#dlgB')), 'büyük planda açıklama yok');
+    const u = (await e.p.evaluate(() => __tir.link())).url; await e.ac(TEL, null, false, u); await e.p.waitForFunction(() => __tir.ST.model.items.length === 140); const g = await e.bir('140 kalem bağlantıyla geldi'); e.ol(JSON.stringify(g.plan.blocks.map((b) => [b.x, b.y, b.z, b.n])) === JSON.stringify(d.plan.blocks.map((b) => [b.x, b.y, b.z, b.n])), 'büyük planın yerleşimi aynı değil');
+  },
+
+  // Telefona eklenince internetsiz açılır, Excel ve barkod da çalışır; yeni sürüm gelince haber verir; öbür uygulamaların önbelleğine dokunmaz
+  async internetsiz(e) {
+    const s = await sunucuAc(), SW = { ...TEL, serviceWorkers: 'allow' }, adlar = () => e.p.evaluate(async () => (await caches.keys()).sort());
+    try {
+      await e.ac(SW, null, false, s.adres); await e.p.evaluate(() => navigator.serviceWorker.ready); await e.p.waitForFunction(() => navigator.serviceWorker.controller);
+      const m = await e.p.evaluate(async () => { const m = await (await fetch(document.querySelector('link[rel=manifest]').href)).json(), o = []; for (const i of m.icons) { const b = await createImageBitmap(await (await fetch(i.src)).blob()); o.push(b.width + 'x' + b.height === i.sizes); } return { ok: o.every(Boolean) && o.length === 3, ad: m.short_name, ekran: m.display }; }); e.ol(m.ok && m.ad === 'Tır Planı' && m.ekran === 'standalone', 'kurulum bilgisi ' + JSON.stringify(m));
+      const ilk = await adlar(); e.ol(ilk.length === 2 && ilk.every((a) => a.startsWith('tir-plani-')), 'önbellek ' + ilk);
+      await e.p.evaluate(async () => { for (const a of ['tir-plani-eski', 'gaz-takip-v9']) await (await caches.open(a)).put('x', new Response('x')); });
+      await e.mal(YENI, { durak: 1 }); const d = await e.bir('internet varken');
+      s.swEk = '\n// yeni sürüm'; await e.p.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(); await r.update(); }); await e.p.waitForFunction(() => /yeni sürümü geldi/.test(document.getElementById('toast').textContent), null, { timeout: 15000 }); await e.resim('yeni-surum');
+      let son = await adlar(); for (let i = 0; i < 40 && son.includes('tir-plani-eski'); i++) { await e.p.waitForTimeout(200); son = await adlar(); } e.ol(son.join() === ['gaz-takip-v9', ...ilk].join(), 'eski önbellek kaldı ya da başkasınınki silindi: ' + son);
+      await s.kapat(); await e.p.reload({ waitUntil: 'load' }); await e.p.waitForFunction(() => window.__tir && __tir.ST.plan); const g = await e.bir('internetsiz açıldı'); e.ol(JSON.stringify(g.plan.blocks) === JSON.stringify(d.plan.blocks), 'internetsiz açılınca plan değişti');
+      const [ind] = await Promise.all([e.p.waitForEvent('download', { timeout: 20000 }), e.bas('[data-act="report"]').then(() => e.p.locator('[data-act="repXlsx"]:visible').first().click())]); e.ol(/\.xlsx$/.test(ind.suggestedFilename()), 'internetsiz Excel ' + ind.suggestedFilename());
+      const zx = await e.p.evaluate(async () => { const a = await fetch('zxing/reader.js'), b = await fetch('zxing/reader.wasm'); return a.ok && b.ok && (await b.arrayBuffer()).byteLength > 9e5; }); e.ol(zx, 'internetsiz barkod okuyucu yok');
+      await e.p.goto(s.adres + 'index.html'); await e.p.waitForFunction(() => window.__tir && __tir.ST.plan); e.ol(true, '');
+    } finally { await s.kapat().catch(() => {}); }
+  },
+
   async kod(e) {
     await e.ac(); await e.mal(YENI, { durak: 1 }); const d = await e.bir('kod gönderilecek plan'), kod = await e.p.evaluate(() => __tir.code());
-    const yapistir = async (k) => { await e.bas('[data-act="records"]'); await e.bas('[data-act="pasteCode"]'); await e.yaz('#askIn', k); await e.bas('[data-act="confirmOk"]'); await e.bekleHesap(); };
+    const yapistir = async (k) => { await e.bas('[data-act="records"]'); await e.kat('kAkt'); await e.bas('[data-act="pasteCode"]'); await e.yaz('#askIn', k); await e.bas('[data-act="confirmOk"]'); await e.bekleHesap(); };
     await e.ac(); await yapistir('Merhaba, plan burada: ' + kod + ' iyi çalışmalar'); const g = await e.bir('plan kodu açıldı'); e.ol(JSON.stringify(g.plan.blocks.map((b) => [b.item, b.x, b.y, b.z, b.n])) === JSON.stringify(d.plan.blocks.map((b) => [b.item, b.x, b.y, b.z, b.n])), 'düzen aynı gelmedi'); e.ol(g.model.items.some((i) => i.code === 'YNI-1' && i.firm === 'Deneme AŞ'), 'kod ve firma gelmedi');
     // kayıtlı malların kodu
     await e.ac(); await e.mal(YENI, { durak: 0 }); await e.c.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ADRES }); await e.bas('[data-act="goodsBook"]').catch(() => {}); if (await e.p.locator('[data-act="sampleKeep"]').count()) await e.bas('[data-act="sampleKeep"]'); await e.bas('[data-act="copyTpls"]'); await e.p.waitForTimeout(200); const tk = await e.p.evaluate(() => navigator.clipboard.readText()); e.ol(/^TIRK1\./.test(tk), 'kayıtlı mal kodu ' + tk.slice(0, 20));
@@ -224,7 +314,7 @@ const SENARYO = {
   async eskiKayit(e) {
     const yer = (b) => b.map((x) => (Array.isArray(x) ? x : [x.id, x.item, x.x, x.y, x.z, x.n, x.step]).join()).sort().join('\n'), kimliksiz = (b) => b.map((x) => (Array.isArray(x) ? x.slice(2, 6) : [x.x, x.y, x.z, x.n]).join()).sort().join('\n');
     const mal = (l) => l.map((i) => [i.name, i.code || '', i.kind, i.l, i.w, i.h, i.qty, i.kg].join('|')).join('\n');
-    const kodla = async (k) => { await e.bas('[data-act="records"]'); await e.bas('[data-act="pasteCode"]'); await e.yaz('#askIn', k); await e.bas('[data-act="confirmOk"]'); await e.bekleHesap(); };
+    const kodla = async (k) => { await e.bas('[data-act="records"]'); await e.kat('kAkt'); await e.bas('[data-act="pasteCode"]'); await e.yaz('#askIn', k); await e.bas('[data-act="confirmOk"]'); await e.bekleHesap(); };
     for (const s of ['surum2', 'surum3']) {
       const F = JSON.parse(readFileSync(join(kok, 'test/ornek', s + '.json'), 'utf8')), D = F.durum;
       await e.ac(TEL, F.bellek); let d = await e.bir(s + ' açık plan', { sira: false }); e.ol(mal(d.model.items) === mal(D.items), s + ' mallar değişti\n' + mal(d.model.items) + '\n→\n' + mal(D.items)); e.ol(yer(d.plan.blocks) === yer(D.blocks), s + ' düzen değişti'); e.ol(Object.keys(d.plan.done).sort().join() === Object.keys(D.done).sort().join(), s + ' yüklendi işaretleri değişti'); e.ol(d.model.stops.map((x) => x.name + x.code).join() === D.stops.map((x) => x.name + x.code).join(), s + ' duraklar değişti');
@@ -361,7 +451,7 @@ const SENARYO = {
 const istenen = process.argv.slice(2), isler = Object.keys(SENARYO).filter((k) => !istenen.length || istenen.includes(k)), sonuc = {};
 async function kos() { while (isler.length) { const k = isler.shift(), e = new Ekran(k), t = Date.now(); try { await SENARYO[k](e); } catch (x) { e.hata.push('durdu: ' + String(x.stack || x).split('\n').slice(0, 6).join('\n')); try { await e.resim('DURDU'); } catch (y) {} } if (e.c) await e.c.close(); sonuc[k] = e; console.log((e.hata.length ? '✗ ' : '✓ ') + k + ' (' + e.n + ' denetim, ' + ((Date.now() - t) / 1000).toFixed(1) + ' sn)' + (e.hata.length ? '\n    ' + [...new Set(e.hata)].slice(0, 12).join('\n    ') : '')); } }
 await Promise.all([kos(), kos(), kos(), kos()]);
-await tarayici.close(); sunucu.close();
+await tarayici.close(); await anaSunucu.kapat();
 const kotu = Object.values(sonuc).filter((e) => e.hata.length).length, top = Object.values(sonuc).reduce((a, e) => a + e.n, 0);
 console.log(kotu ? kotu + ' senaryoda hata var' : 'Hepsi tamam: ' + Object.keys(sonuc).length + ' senaryo, ' + top + ' denetim');
 process.exit(kotu ? 1 : 0);

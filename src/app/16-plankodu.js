@@ -66,11 +66,16 @@ function readCode(text) {
     return o && o.m ? o : null;
   } catch (e) { return null; }
 }
-function loadModel(m, snap, packed) {
+// ek: bağlantıyla gelen planda { man: elle düzeltilmiş mi, done: yüklenmiş blokların sıraları }
+function loadModel(m, snap, packed, ek) {
   ST.model = fixModel(clone(m));
   ST.ui.hidden = {}; ST.ui.upTo = 0; ST.ui.sel = null; ST.ui.move = false; ST.ui.focus = null; ST.ui.fresh = null; ST.ui.cut = null;
   // Koddaki kısa yerleşim (otomatik plan) tam kayda çevrilir; listeyle tutmuyorsa planRestore reddeder ve plan yeniden hesaplanır.
-  if (!snap && packed) { var bl = unpackBlocks(packed, ST.model); if (bl) snap = autoSnap(bl); }
+  if (!snap && packed) {
+    var bl = unpackBlocks(packed, ST.model);
+    if (bl) snap = autoSnap(bl);
+    if (bl && ek) { snap.man = !!ek.man; snap.idMax = bl.length; ek.done.forEach(function (i) { if (bl[i]) snap.done[bl[i].id] = 1; }); }
+  }
   if (snap && Array.isArray(snap.blocks) && snap.blocks.length && planRestore(snap)) saveDraft();
   else recalc();
   renderAll();
