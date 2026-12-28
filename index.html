@@ -7870,6 +7870,8 @@ function onInput(e) {
   if (el.id === 'bkIn') { if (file) readBackup(file); return; }
   if (el.id === 'logoIn') { if (file) readLogo(file); return; }
   if (el.id === 'fotoIn') { if (file) fotoAdd(el.files, FOTO.pick); return; }
+  // Kutudan çıkınca gelen "change" yazılanı yineler: liste yeniden çizilirse o an dokunulan düğme boşa gider
+  if (ch && (el.id === 'kSearch' || el.id === 'bSearch') && el.value === (el.id === 'kSearch' ? KQ : BQ)) return;
   if (el.id === 'kSearch') { KQ = el.value; var kp = $('kPlans'); if (kp) kp.innerHTML = planListHtml(); return; }
   if (el.id === 'bSearch') { BQ = el.value; var bl = $('bList'); if (bl) bl.innerHTML = bookListHtml(); return; }
   var fk = at('data-fk');

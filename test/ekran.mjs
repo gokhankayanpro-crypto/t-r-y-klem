@@ -377,6 +377,14 @@ const SENARYO = {
     await e.bas('[data-act="records"]'); await e.bas('[data-act="copyPlan"]'); const k = await e.bir('plan kopyası'); e.ol(k.model.id !== g.model.id && /kopya/.test(k.model.name), 'kopya ' + k.model.name);
   },
 
+  // Arama kutusuna yazdıktan sonra ilk dokunuş boşa gitmez (kutudan çıkınca liste yeniden çizilmesin)
+  async arama(e) {
+    await e.ac(); await e.p.evaluate(() => { const m = JSON.parse(JSON.stringify(__tir.ST.model)); for (const [i, ad] of ['Ankara', 'Bursa', 'İzmir', 'Konya', 'Rize'].entries()) { const k = JSON.parse(JSON.stringify(m)); k.id = 'ara' + i; k.name = ad; k.sample = false; __tir.Store.put('plans', { id: k.id, name: k.name, updated: Date.now() - i, sum: '', model: k, manual: null }); } });
+    await e.bas('[data-act="records"]'); await e.yaz('#kSearch', 'izmir'); e.ol(await e.p.locator('#kPlans li').count() === 1, 'plan aramada bulunmadı'); await e.bas('[data-act="openPlan"]'); await e.p.waitForFunction(() => __tir.ST.model.name === 'İzmir', null, { timeout: 2000 }).catch(async () => { e.ol(false, 'aramadan sonra "Aç" ilk dokunuşta açmadı'); await e.bas('[data-act="openPlan"]'); }); await e.bekleHesap();
+    for (let i = 0; i < 9; i++) await e.p.evaluate((n) => __tir.Store.put('templates', { id: 'k' + n, updated: Date.now(), name: 'Raf malı ' + n, code: 'RAF-' + n, firm: '', l: 40, w: 30, h: 20, kg: 5, shape: 'kutu', kind: 'koli' }), i);
+    await e.mal(YENI, { durak: 0 }); await e.bas('[data-act="addItemNew"]'); await e.bas('[data-act="itFromTpl"]'); await e.yaz('#bSearch', 'yeni'); e.ol(await e.p.locator('#bList li').count() === 1, 'kayıtlı mal aramada bulunmadı'); await e.bas('#bList [data-act="useTpl"]'); await e.p.waitForFunction(() => (document.getElementById('f-name') || {}).value === 'Yeni mal', null, { timeout: 2000 }).catch(() => e.ol(false, 'aramadan sonra kayıtlı mal ilk dokunuşta seçilmedi'));
+  },
+
   // Program iki pencerede açık (uygulama ve tarayıcı sekmesi): biri öbürünün kaydettiğini silmez, sildiğini geri getirmez
   async ikiPencere(e) {
     await e.ac(); const a = e.p, b = await e.pencere(), adet = (p) => p.evaluate(() => __tir.ST.model.items[0].qty), nokta = (p) => p.evaluate(() => document.getElementById('saveBtn').classList.contains('dirty'));
