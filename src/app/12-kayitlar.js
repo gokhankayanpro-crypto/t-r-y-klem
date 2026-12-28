@@ -33,6 +33,12 @@ function planListHtml() {
 }
 // Bu cihazda kayıtların tuttuğu yer (karakter); tarayıcıların çoğu yaklaşık 5 milyon karaktere izin verir. Sınır aynı adresteki öbür uygulamalarla ortaktır: hepsi sayılır.
 var STORE_CAP = 5e6;
+// Son yedekten bu yana geçen takvim günü: dün akşam alınan yedek bu sabah "bugün alındı" görünmesin. Hiç alınmadıysa -1
+function bkDays(t) {
+  if (!(t > 0)) return -1;
+  function gun(x) { var d = new Date(x); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); }
+  return Math.max(0, Math.round((gun(Date.now()) - gun(t)) / 864e5));
+}
 function storeUse() {
   var n = 0;
   try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k) n += k.length + (localStorage.getItem(k) || '').length; } } catch (e) {}
@@ -43,13 +49,13 @@ function kayitHtml() {
   var h = '<div class="row"><button class="btn primary" data-act="newPlan">' + ic('plus') + 'Yeni plan</button><button class="btn" data-act="sharePlan">' + ic('upload') + 'Planı gönder</button></div>';
   h += '<div class="stack"><h3 class="h-sub">Kayıtlı planlar</h3>' + (plans.length > 3 ? '<div class="fld"><label for="kSearch" class="sr">Planlarda ara</label><input class="in" id="kSearch" type="search" value="' + esc(KQ) + '" placeholder="Ara: plan, durak, mal, kod, firma, plaka" autocomplete="off"></div>' : '') +
     '<div id="kPlans">' + planListHtml() + '</div><p class="help">' + esc(storeNote()) + '</p></div>';
-  var last = num(Store.pref('bkLast')), days = last > 0 ? Math.floor((Date.now() - last) / 864e5) : -1, use = storeUse(), pct = Math.round(use / STORE_CAP * 100);
+  var days = bkDays(num(Store.pref('bkLast'))), use = storeUse(), pct = Math.round(use / STORE_CAP * 100);
   h += '<div>' + foldBox('kMal', 'Kayıtlı mallar', tpls.length || 'yok', '<p class="help">Kodu yazılan her mal ölçüleriyle birlikte buraya kaydedilir. Aynı kodu bir daha yazınca ya da okutunca ölçüler kendiliğinden gelir.</p><div class="row"><button class="btn sm" data-act="goodsBook">Kayıtlı malları aç</button></div>');
   h += foldBox('kDor', 'Dorse tipleri', trucks.length || 'yok', trucks.length ? '<ul class="lst">' + trucks.map(function (t) {
     return '<li><div><div class="t1">' + esc(t.name) + '</div><div class="t2">' + mt(t.L) + ' × ' + mt(t.W) + ' × ' + mt(t.H) + ' m, ' + n0(num(t.gross)) + ' kg</div></div>' +
       '<div class="acts"><button class="btn sm" data-act="useTruck" data-id="' + esc(t.id) + '">Kullan</button><button class="ib" data-act="delRec" data-col="trucks" data-id="' + esc(t.id) + '" title="Sil" aria-label="Sil">' + ic('trash') + '</button></div></li>';
   }).join('') + '</ul>' : '<p class="help">Araç ölçülerini <b>Dorse</b> bölümünden kaydedebilirsiniz.</p>');
-  h += foldBox('kYed', 'Yedek', days < 0 ? 'alınmadı' : days === 0 ? 'bugün alındı' : days + ' gün önce', '<p class="help">Planlar, kayıtlı mallar, dorse tipleri ve firma bilgisi tek dosyaya yazılır. Dosyayı kendinize e-postayla gönderin ya da buluta koyun. Geri yüklerken bu cihazdaki kayıtlar silinmez. Yükleme fotoğrafları yedeğe girmez.</p>' +
+  h += foldBox('kYed', 'Yedek', days < 0 ? 'alınmadı' : days === 0 ? 'bugün alındı' : days === 1 ? 'dün alındı' : days + ' gün önce', '<p class="help">Planlar, kayıtlı mallar, dorse tipleri ve firma bilgisi tek dosyaya yazılır. Dosyayı kendinize e-postayla gönderin ya da buluta koyun. Geri yüklerken bu cihazdaki kayıtlar silinmez. Yükleme fotoğrafları yedeğe girmez.</p>' +
     '<div class="row"><button class="btn sm" data-act="backup">' + ic('download') + 'Yedek indir</button><button class="btn sm" data-act="restore">' + ic('upload') + 'Yedeği geri yükle</button></div>');
   h += foldBox('kAkt', 'Kodla aktar', '', '<p class="help">Kayıtlı mallar kodla taşınır. Bağlantı açılamayan yerde plan da kodla gönderilebilir: kodu mesajla yollayın, karşı taraf <b>Gelen kodu aç</b> deyip yapıştırsın.</p>' +
     '<div class="row"><button class="btn sm" data-act="pasteCode">' + ic('download') + 'Gelen kodu aç</button><button class="btn sm" data-act="copyTpls">' + ic('copy') + 'Kayıtlı malların kodu</button><button class="btn sm" data-act="copyCode">' + ic('copy') + 'Açık planın kodu</button></div>');
@@ -194,7 +200,7 @@ function archGo() {
 }
 
 // Kaydet düğmesindeki nokta: açık planda kaydedilmemiş değişiklik var
-function dirtyDot() { $('saveBtn').classList.toggle('dirty', !!(ST.dirty && ST.model.items.length && !ST.model.sample)); }
+function dirtyDot() { $('saveBtn').classList.toggle('dirty', unsaved()); }
 function renderHead() { $('planNameT').textContent = ST.model.name || 'Plan'; dirtyDot(); }
 function renderStepUI() { renderStepper(); renderStepCard(); renderAdimlar(); renderLine(); }
 function renderPlan() {

@@ -20,15 +20,26 @@ function codeIndex() {
   ST.model.items.forEach(function (t) { add(t, sizeOk(t)); });
   return by;
 }
-// Aynı malın kaydı: kod varsa koda göre; yoksa (ya da henüz kodu olmayan kayıtta) ad + firma + tür + ölçüye göre
-function tplFor(d) {
-  var kc = normCode(d.code), list = Store.list('templates'), i, t;
-  if (kc) for (i = 0; i < list.length; i++) if (normCode(list[i].code) === kc) return list[i];
-  for (i = 0; i < list.length; i++) {
-    t = list[i];
-    if ((!kc || !normCode(t.code)) && fold(t.name) === fold(d.name) && (!t.firm || !d.firm || fold(t.firm) === fold(d.firm)) && t.kind === d.kind && num(t.l) === num(d.l) && num(t.w) === num(d.w) && num(t.h) === num(d.h)) return t;
-  }
-  return null;
+// Kayıtlar içinde aynı malı bulur: kod varsa koda göre; yoksa (ya da henüz kodu olmayan kayıtta) ad + firma + tür + ölçüye göre.
+// Kayıtlar bir kez taranıp sıralanır: çok kayıt birlikte alınırken her mal için liste baştan okunmaz.
+function tplIndex(list) {
+  var kod = Object.create(null), ad = Object.create(null);
+  function ak(t) { return [fold(t.name), t.kind, num(t.l), num(t.w), num(t.h)].join('|'); }
+  list.forEach(function (t) { var k = normCode(t.code), a = ak(t); if (k && !kod[k]) kod[k] = t; (ad[a] = ad[a] || []).push(t); });
+  return {
+    find: function (d) {
+      var k = normCode(d.code);
+      if (k && kod[k]) return kod[k];
+      return (ad[ak(d)] || []).filter(function (t) { return (!k || !normCode(t.code)) && (!t.firm || !d.firm || fold(t.firm) === fold(d.firm)); })[0] || null;
+    },
+    // rec: yeni ya da değişen kayıt · old: yerine geçtiği kayıt (yoksa null). En son yazılan önce bulunur, listede de öyledir.
+    put: function (rec, old) {
+      var k = normCode(rec.code), a = ak(rec);
+      if (old) { ad[ak(old)].splice(ad[ak(old)].indexOf(old), 1); if (kod[normCode(old.code)] === old) delete kod[normCode(old.code)]; }
+      if (k) kod[k] = rec;
+      (ad[a] = ad[a] || []).unshift(rec);
+    }
+  };
 }
 // Malın kayda yazılacak hâli. old: aynı malın eski kaydı (yoksa null). Dönen: kayıt ya da null (eskisiyle aynı, yazmaya gerek yok)
 function tplRec(d, old) {
@@ -46,11 +57,10 @@ function tplRec(d, old) {
   return ch ? rec : null;
 }
 // Malı kaydeder. Dönen: 'new' (yeni kayıt) | 'upd' (güncellendi) | '' (değişiklik yok, yazılmadı)
-// dry: yalnızca ne olacağını söyler, yazmaz (içe aktarmadan önceki özet için)
-function tplSave(d, dry) {
-  var old = tplFor(d), rec = tplRec(d, old);
+function tplSave(d) {
+  var old = tplIndex(Store.list('templates')).find(d), rec = tplRec(d, old);
   if (!rec) return '';
-  if (!dry) Store.put('templates', rec);
+  Store.put('templates', rec);
   return old ? 'upd' : 'new';
 }
 // Excel'den gelen kodlu mallar: kayıtlar bir kez taranır, hepsi birlikte yazılır. Dönen: yazılan kayıt sayısı
@@ -140,9 +150,15 @@ function readTplCode(text) {
   });
   return out;
 }
-// Gelen kayıtları bu cihazdakilerle birleştirir. dry: yalnızca sayar. Dönen: { neu, upd, same }
+// Gelen kayıtları bu cihazdakilerle birleştirir; hepsi tek seferde yazılır. dry: yalnızca sayar. Dönen: { neu, upd, same }
 function tplImport(list, dry) {
-  var r = { neu: 0, upd: 0, same: 0 };
-  list.forEach(function (d) { var s = tplSave(d, dry); if (s === 'new') r.neu++; else if (s === 'upd') r.upd++; else r.same++; });
+  var r = { neu: 0, upd: 0, same: 0 }, hep = tplIndex(Store.list('templates')), yaz = {};
+  list.forEach(function (d, i) {
+    var old = hep.find(d), rec = tplRec(d, old);
+    if (!rec) { r.same++; return; }
+    if (old) r.upd++; else { r.neu++; rec.id += i; }
+    hep.put(rec, old); yaz[rec.id] = rec;
+  });
+  if (!dry && (r.neu || r.upd)) Store.putMany('templates', Object.keys(yaz).map(function (k) { return yaz[k]; }));
   return r;
 }

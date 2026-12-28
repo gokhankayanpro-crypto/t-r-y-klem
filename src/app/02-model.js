@@ -7,7 +7,8 @@ var ST = {
   an: null,
   // tab: açık bölüm · upTo: adım süzgeci · sel: seçili blok · focus: 3B'de öne çıkarılan mal · hidden: gizlenen duraklar · cut: bloktan ayrılacak miktar
   ui: { tab: 'mallar', view: '3d', upTo: 0, sel: null, focus: null, hidden: {}, move: false, editOpen: false, big: false, cut: null, fresh: null },
-  viewer: null, pal: null, flat: false
+  // rev: ekrandaki planın dayandığı kaydın zamanı (0: kaydı yok) · yerYok: açık plan belleğe yazılamıyor, yer dolu
+  viewer: null, pal: null, flat: false, rev: 0, yerYok: false
 };
 
 function defTruck() {

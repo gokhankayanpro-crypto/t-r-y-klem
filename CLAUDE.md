@@ -29,7 +29,7 @@ Tır ve konteyner yükünü dizip 3 boyutlu gösteren tek sayfalık uygulama. Te
 ```
 node derle.mjs
 node test/motor.cjs 1 60          # yerleştirme hesabı, ~10 sn
-node test/ekran.mjs               # 28 ekran senaryosu, ~35 sn
+node test/ekran.mjs               # 32 ekran senaryosu, ~40 sn
 node test/ekran.mjs excel barkod  # yalnız ilgili senaryolar
 node test/rastgele.mjs            # gelişigüzel kullanım, ~30 sn
 ```

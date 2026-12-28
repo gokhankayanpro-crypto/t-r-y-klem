@@ -69,7 +69,12 @@ function listCheck() {
   });
   return r;
 }
-function saveDraft() { UNDO = null; Store.setDraft({ model: ST.model, plan: planSnap() }); setTimeout(dirtyDot, 0); }
+function saveDraft() {
+  UNDO = null;
+  var yok = !Store.setDraft({ model: ST.model, plan: planSnap(), rev: ST.rev }) && Store.full();
+  if (yok !== ST.yerYok) { ST.yerYok = yok; setTimeout(renderBanner, 0); }
+  setTimeout(dirtyDot, 0);
+}
 function analyze() {
   ST.plan.blocks.sort(function (a, b) { return a.step - b.step; });
   ST.an = E.analyze(engineInput(ST.model), ST.plan.blocks, ST.plan.unplaced);

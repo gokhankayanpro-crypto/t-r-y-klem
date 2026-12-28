@@ -15,7 +15,7 @@ const sunucu = http.createServer((q, r) => { let y = decodeURIComponent(q.url.sp
 await new Promise((ok) => sunucu.listen(0, '127.0.0.1', ok));
 const ADRES = 'http://127.0.0.1:' + sunucu.address().port + '/', br = await pw.chromium.launch({ args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
 // Dosya seçtiren, indiren ya da pencere açan düğmeler bu denetimin dışında (onlar ekran.mjs'de)
-const ATLA = ['repPdf', 'repXlsx', 'repPrint', 'labPdf', 'labPrint', 'backupNow', 'backup', 'restore', 'logoPick', 'fotoAdd', 'fotoOpen', 'impFile', 'scanCam', 'scanGal', 'archGo', 'big', 'report'];
+const ATLA = ['repPdf', 'repXlsx', 'repPrint', 'labPdf', 'labPrint', 'backup', 'restore', 'logoPick', 'fotoAdd', 'fotoOpen', 'impFile', 'scanCam', 'scanGal', 'archGo', 'big', 'report'];
 const ADLAR = ['Kazak', 'Havlu', 'Halı 160x230', 'Profil demir', 'Kumaş topu', 'Çanta', 'Şişe "cam"', '<b>Kutu</b>', ''], FIRMA = ['Birinci Tekstil', 'Melis AŞ', '', 'Deneme & Oğulları'], KOD = ['KZK-1', 'HVL-2', '8690000123457', '', 'A/B-3'];
 const sonuc = [], isler = [], sayim = {}; for (let i = 0; i < NS; i++) isler.push(S0 + i);
 async function bir(tohum) {

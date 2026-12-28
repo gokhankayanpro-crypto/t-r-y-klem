@@ -133,12 +133,48 @@ function planName() {
   var s = ST.model.stops.map(function (x) { return x.name; }).filter(Boolean).slice(0, 3).join(', ');
   return (s || 'Plan') + ' ' + dateStr();
 }
+// Açık planda kayıtta olmayan bir şey var mı? (örnek ve boş plan sayılmaz)
+function unsaved() { return !!(ST.dirty && ST.model.items.length && !ST.model.sample); }
+// Taslaktan açılan plan kayıtlarda aynen duruyor mu? Kayıt önceki sürümden kalmış olabilir: iki taraf da bugünkü biçimiyle karşılaştırılır.
+function planSaved() {
+  var r = Store.get('plans', ST.model.id), s = planSnap();
+  if (!r || !r.model) return false;
+  if (!r.manual) s = ST.plan.manual || hasDone() ? s : null;   // kayıtta yerleşim yoktu, açılınca hesaplandı
+  function oz(x) { return x ? JSON.stringify([x.blocks, x.done]) : ''; }
+  return JSON.stringify(fixModel(clone(r.model))) === JSON.stringify(ST.model) && oz(r.manual) === oz(s);
+}
+// Kayıtta bu planın başka bir hâli mi var? Plan burada açıkken öbür pencerede (hesaba bağlıysa başka cihazda) kaydedilmiş
+// ya da bağlantıyla gelen planın bu cihazda zaten kaydı varmış.
+function otherRec() { var r = Store.get('plans', ST.model.id); return r && num(r.updated) !== ST.rev ? r : null; }
+// Ekrandaki plan burada değişmediyse öbür pencerede kaydedilen yeni hâli gösterilir
+function planFresh() {
+  var yaz = /^(input|select|textarea)$/i.test((document.activeElement || {}).tagName || '');   // o an bir alana yazılıyor
+  var r = ST.rev && !ST.dirty && !ST.plan.busy && !DR && !yaz && $('modal').hidden ? otherRec() : null;
+  if (!r || !r.model || num(r.updated) < ST.rev) return;
+  openRec(r); toast('Plan başka pencerede kaydedildi, son hâli açıldı.', 4500);
+}
+function openRec(r) { loadModel(r.model, r.manual); ST.rev = num(r.updated); ST.dirty = false; saveDraft(); }
+// Ekrandakini ayrı bir plan yapar: kayıttaki hâl yerinde kalır, yenisinin adına sıra numarası eklenir
+function forkPlan() {
+  var ad = ST.model.name.replace(/ \(\d+\)$/, '').slice(0, 74), adlar = Store.list('plans').map(function (p) { return p.name; }), k = 2;
+  while (adlar.indexOf(ad + ' (' + k + ')') >= 0) k++;
+  ST.model.id = uid('p'); ST.model.name = ad + ' (' + k + ')'; ST.rev = 0;
+}
+// Kaydet düğmesi: kayıtta başka bir hâl varsa üstüne sormadan yazılmaz
+function saveAsk() {
+  var r = otherRec();
+  if (!r) { doSave(); return; }
+  choiceBox('Kayıtta başka bir hâli var', '"' + (r.name || 'Plan') + '" planı başka bir pencerede ya da daha önce bu cihazda kaydedilmiş (' + new Date(num(r.updated)).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) + '). Üzerine yazarsanız o hâli silinir; ayrı kaydederseniz ikisi de durur.',
+    'Üzerine yaz', function () { ST.rev = num(r.updated); doSave(); }, 'Ayrı kaydet', function () { forkPlan(); doSave(); }, true);
+}
 function doSave(quiet) {
+  if (!ST.model.name || ST.model.name === 'Yeni plan') ST.model.name = planName();
+  if (otherRec()) forkPlan();   // sormadan kaydedilen yerlerde de öbür hâl ezilmez
   var m = ST.model, q = 0;
   m.items.forEach(function (it) { q += Math.max(0, Math.floor(num(it.qty))); });
   m.updated = Date.now(); m.sample = false;
   var snap = planSnap(), ok = Store.put('plans', { id: m.id, name: m.name, updated: m.updated, sum: m.stops.length + ' durak, ' + n0(q) + ' parça', model: clone(m), manual: snap ? clone(snap) : null });
-  ST.dirty = false; saveDraft(); renderHead(); renderBanner(); renderKayitlar();
+  ST.rev = m.updated; ST.dirty = !ok && Store.status().state !== 'cloud'; saveDraft(); renderHead(); renderBanner(); renderKayitlar();
   if (!quiet || !ok) {
     var due = ok && !quiet ? bkDue() : '';
     toast(ok ? 'Kaydedildi: ' + m.name + (due ? '. ' + due : '') : 'Cihaz belleğine yazılamadı. Kayıt yalnızca sayfa açıkken durur.', due ? 6500 : 3200);
@@ -161,13 +197,13 @@ function applyTruck(src) {
   ST.dirty = true; touch(true); renderAll();
 }
 function guardDirty(fn, what) {
-  if (ST.dirty && ST.model.items.length && !ST.model.sample) confirmBox(what, 'Açık plandaki kaydedilmemiş değişiklikler kaybolur.', 'Devam et', fn, true);
-  else fn();
+  if (!unsaved()) { fn(); return; }
+  choiceBox(what, 'Ekrandaki "' + (ST.model.name || 'Plan') + '" planında kaydedilmemiş değişiklikler var.', 'Kaydetmeden devam et', fn, 'Kaydet ve devam et', function () { if (doSave(true)) { toast('Kaydedildi: ' + ST.model.name); fn(); } }, true);
 }
 // Boş plan, açık plandaki dorseyle ve dizme kurallarıyla açılır (standart dorseye dönmez). Sefer, plaka, sürücü boş gelir.
 function startEmpty() {
   var keep = { truck: clone(ST.model.truck), rules: clone(ST.model.rules) };
-  ST.model = emptyModel(); ST.model.truck = fixTruck(keep.truck); ST.model.rules = keep.rules;
+  ST.model = emptyModel(); ST.model.truck = fixTruck(keep.truck); ST.model.rules = keep.rules; ST.rev = 0;
   ST.ui.hidden = {}; ST.ui.focus = null; ST.ui.fresh = null; ST.dirty = false; recalc(); renderAll();
 }
 // Örnek yük açıkken mal eklenirse: uydurma mallar gerçek yüke karışmasın diye bir kez sorulur
@@ -214,8 +250,8 @@ var ACT = {
   report: function () { openReport(); },
   save: function () {
     if (!ST.model.name || ST.model.name === 'Yeni plan') {
-      askText('Planı kaydet', 'Plan adı', planName(), 'Kaydet', function (v) { ST.model.name = (String(v || '').trim() || planName()).slice(0, 80); doSave(); });
-    } else doSave();
+      askText('Planı kaydet', 'Plan adı', planName(), 'Kaydet', function (v) { ST.model.name = (String(v || '').trim() || planName()).slice(0, 80); saveAsk(); });
+    } else saveAsk();
   },
 
   /* 3B görünüm */
@@ -490,6 +526,7 @@ var ACT = {
     if (it && it.touched) toast('Kaydedilmeden kapatıldı.', 6000, 'Geri aç', function () { if ($('modal').hidden) backToItem(it); });
   },
   confirmOk: function () { var f = CONFIRM, i = $('askIn'), v = i ? i.value : null; closeModal(); if (f) f(v); },
+  confirmAlt: function () { var f = CONFIRM_ALT; closeModal(); if (f) f(); },
 
   /* Excel */
   import: function () { fromSample(function () { IMP = null; openModal(importDlg()); }); },
@@ -522,18 +559,15 @@ var ACT = {
   setTheme: function (el) { var v = el.getAttribute('data-k'); Store.pref('theme', v); applyTheme(v); renderKayitlar(); },
   backup: function () {
     // Açık plandaki kaydedilmemiş değişiklik yedeğe girmez: önce sorulur
-    if (ST.dirty && ST.model.items.length && !ST.model.sample) {
-      openModal(dlg('Açık plan kaydedilmemiş', '<p class="ask">"' + esc(ST.model.name || 'Plan') + '" planındaki son değişiklikler kaydedilmedi. Yedekte olması için önce kaydedilsin mi?</p>',
-        '<button class="btn" data-act="backupNow">Kaydetmeden yedekle</button><button class="btn primary" data-act="confirmOk">Kaydet ve yedekle</button>'), { light: true });
-      CONFIRM = function () { if (!ST.model.name || ST.model.name === 'Yeni plan') ST.model.name = planName(); doSave(true); doBackup(); openKayitlar(); };
-    } else doBackup();
+    if (unsaved()) choiceBox('Açık plan kaydedilmemiş', '"' + (ST.model.name || 'Plan') + '" planındaki son değişiklikler kaydedilmedi. Yedekte olması için önce kaydedilsin mi?',
+      'Kaydetmeden yedekle', function () { doBackup(); openKayitlar(); }, 'Kaydet ve yedekle', function () { doSave(true); doBackup(); openKayitlar(); });
+    else doBackup();
   },
-  backupNow: function () { closeModal(); doBackup(); openKayitlar(); },
   restore: function () { var f = $('bkIn'); f.value = ''; f.click(); },
   openPlan: function (el) {
     var rec = Store.get('plans', el.getAttribute('data-id'));
     if (!rec || !rec.model) return;
-    guardDirty(function () { closeModal(); loadModel(rec.model, rec.manual); ST.dirty = false; dirtyDot(); goTab('mallar'); toast('Açıldı: ' + (rec.name || 'Plan')); }, 'Kayıtlı plan açılsın mı?');
+    guardDirty(function () { closeModal(); openRec(Store.get('plans', rec.id) || rec); goTab('mallar'); toast('Açıldı: ' + (rec.name || 'Plan')); }, 'Kayıtlı plan açılsın mı?');
   },
   delRec: function (el) {
     var col = el.getAttribute('data-col'), id = el.getAttribute('data-id'), rec = Store.get(col, id), b = MODAL.kind === 'book' ? BOOK : null;
@@ -872,9 +906,11 @@ function init() {
   var d = Store.draft(), manual = null;
   if (d && d.model && Array.isArray(d.model.stops)) { ST.model = fixModel(d.model); manual = d.plan; }
   else ST.model = sampleModel();
-  ST.dirty = false;
+  var kayit = Store.get('plans', ST.model.id);
+  ST.rev = d && typeof d.rev === 'number' ? d.rev : kayit ? num(kayit.updated) : 0;   // önceki sürümün taslağında rev yoktu
   initViewer();
   if (!(manual && Array.isArray(manual.blocks) && manual.blocks.length && planRestore(manual))) recalc();
+  ST.dirty = !ST.model.sample && ST.model.items.length > 0 && !planSaved();   // yenilenen sayfada da kaydedilmemiş değişiklik bilinsin
   renderAll();
   // fotoğraf deposu açılabiliyorsa açık planın fotoğrafları yüklenir; açılamıyorsa fotoğraf düğmeleri gizlenir
   fotoDb().then(fotoRefresh, function () { renderStepCard(); renderOuts(); });
@@ -885,7 +921,7 @@ function init() {
     if (nd > 0 && first) { goTab('yukleme', true); setStep(first.step); toast('Kaldığınız yerden devam: adım ' + first.step + ' / ' + bl.length, 4200); }
   })();
   // İndirilen dosya bazı açılış yollarında (ör. mesajdan "aç") tarayıcı belleğine yazamaz: kullanıcı kaybolacak planı baştan bilsin.
-  if (!window.claude && !Store.canKeep()) toast('Bu açılışta tarayıcı kayıt tutmuyor: plan sayfa kapanınca silinir. PDF alın ya da Planlar\'dan planı kendinize gönderin.', 9000);
+  if (!window.claude && !Store.canKeep() && !Store.full()) toast('Bu açılışta tarayıcı kayıt tutmuyor: plan sayfa kapanınca silinir. PDF alın ya da Planlar\'dan planı kendinize gönderin.', 9000);
 
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
@@ -906,7 +942,9 @@ function init() {
   kurBasla();
   linkFromHash();
   window.addEventListener('hashchange', linkFromHash);
-  Store.onChange(function () {
+  Store.onChange(function (dis) {
+    if (dis) { if (!(REP && REP.changed)) FIRM = null; planFresh(); }
+    if (ST.yerYok) saveDraft();   // yer açılmış olabilir
     renderKayitlar();
     var a = document.activeElement, sd = $('sheet-dorse');
     if (!(a && sd.contains(a) && /input|select/i.test(a.tagName))) renderDorse();

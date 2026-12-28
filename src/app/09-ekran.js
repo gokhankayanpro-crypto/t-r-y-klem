@@ -63,6 +63,7 @@ function renderBanner() {
   else if (nt && nt.better) h = strip('<b>Baştan dizilirse ' + (nt.better.out ? n0(unplacedTotal() - nt.better.out) + ' parça daha' : 'hepsi') + ' sığıyor.</b> Elle yaptığınız düzen gider.', 'recalc', 'Baştan diz');
   else if (ST.plan.manual) h = strip('<b>Düzeni elle değiştirdiniz.</b> Yeni mallar boş yerlere eklenir, düzen bozulmaz.', 'recalc', 'Baştan diz');
   else if (ST.model.sample) h = strip('<b>Örnek yük.</b> Mallar ve sayılar uydurmadır.', 'newPlan', 'Kendi yükümü gir', ' ornek');
+  if (ST.yerYok) h = strip('<b>Tarayıcının kayıt yeri doldu.</b> Son değişiklikler saklanmıyor, sayfa kapanınca kaybolur. Eski planları dosyaya taşıyıp yer açın.', 'archive', 'Yer aç') + h;
   if (ST.flat) h = '<div class="strip"><span>Bu cihazda 3 boyutlu görünüm açılamadı. Üstten ve yandan çizim gösteriliyor.</span></div>' + h;
   $('banner').innerHTML = h;
 }

@@ -29,25 +29,36 @@ function guessCol(h, prev) {
   if (/^ad|^mal|urun|stok|isim|product|description/.test(t)) return 'name';
   return '';
 }
+// Kopyalanan hücreleri ve CSV'yi satırlara, hücrelere ayırır. Tırnakla başlayan hücreyi ayraç da satır sonu da bölmez:
+// "Numune, Tekstil",40,60 → 3 hücre; Excel, içinde Alt+Enter olan hücreyi de tırnakla verir. Hücre ortasındaki tırnak (5" boru) düz yazıdır.
 function parseText(text) {
-  var lines = String(text || '').replace(/\r/g, '').split('\n').filter(function (l) { return l.trim() !== ''; });
-  if (!lines.length) return [];
-  var sep = lines[0].indexOf('\t') >= 0 ? '\t' : lines[0].indexOf(';') >= 0 ? ';' : ',';
-  // Tırnakla başlayan hücrede ayraç hücreyi bölmez: "Numune, Tekstil",40,60 → 3 hücre. Hücre ortasındaki tırnak (5" boru) düz yazıdır.
-  function cells(l) {
-    if (l.indexOf('"') < 0) return l.split(sep).map(function (c) { return c.trim(); });
-    var out = [], cur = '', q = false;
-    for (var i = 0; i < l.length; i++) {
-      var ch = l.charAt(i);
-      if (q) { if (ch !== '"') cur += ch; else if (l.charAt(i + 1) === '"') { cur += '"'; i++; } else q = false; }
-      else if (ch === '"' && cur.trim() === '') { q = true; cur = ''; }
-      else if (ch === sep) { out.push(cur.trim()); cur = ''; }
-      else cur += ch;
+  var s = String(text || '').replace(/\r\n?/g, '\n'), rows = [], row = [], cur = '', i = 0, ch, son, ilk, sep;
+  // Tırnaklı hücrenin bittiği yer (kapanan tırnak); düzgün kapanmıyorsa -1, o zaman tırnak düz yazıdır
+  function bitis(a, tek) {
+    for (var k = a; k < s.length; k++) {
+      if (tek && s.charAt(k) === '\t') return -1;
+      if (s.charAt(k) !== '"') continue;
+      if (s.charAt(k + 1) === '"') { k++; continue; }
+      return /^[ ]*([\t;,\n]|$)/.test(s.slice(k + 1, k + 9)) ? k : -1;
     }
-    out.push(cur.trim());
-    return out;
+    return -1;
   }
-  return lines.map(cells);
+  // Ayraç ilk dolu satırdan anlaşılır (başlıktaki hücrenin içinde satır sonu olabilir)
+  s = s.replace(/^\s*\n/, '');
+  son = s.charAt(0) === '"' ? bitis(1, false) : -1;
+  ilk = s.slice(0, (s.indexOf('\n', son + 1) + 1 || s.length + 1) - 1);
+  sep = ilk.indexOf('\t') >= 0 ? '\t' : ilk.indexOf(';') >= 0 ? ';' : ',';
+  function hucre() { row.push(cur.replace(/\s*\n\s*/g, ' ').trim()); cur = ''; }
+  function satir() { hucre(); if (row.some(function (c) { return c !== ''; })) rows.push(row); row = []; }
+  for (; i < s.length; i++) {
+    ch = s.charAt(i);
+    if (ch === '"' && cur.trim() === '' && (son = bitis(i + 1, sep === '\t')) >= 0) { cur = s.slice(i + 1, son).replace(/""/g, '"'); i = son; }
+    else if (ch === sep) hucre();
+    else if (ch === '\n') satir();
+    else cur += ch;
+  }
+  satir();
+  return rows;
 }
 function impSetRows(rows) {
   // Excel dosyasından sayı olarak gelen hücre Türkçe yazıma çevrilir (0.125 → "0,125"); yoksa "0.125" yazısı binlik sanılıp 125 okunurdu.
@@ -94,12 +105,14 @@ function importDlg() {
 // find(kod): kayıtlı mallardan aynı kodlu mal. Satırda ölçü yoksa ölçüler ve istif kuralları oradan gelir (o.tpl).
 function impRow(row, find) {
   var v = {}, o = {}, k = IMP.unit === 'mm' ? 0.1 : IMP.unit === 'm' ? 100 : 1;
+  // cm ve mm'de "1.200" bin iki yüzdür; metreyle yazılan ölçüde nokta hep ondalıktır (1,2 m)
+  function olcu(x) { return (IMP.unit === 'm' && /^\s*\d+\.\d+\s*m?\s*$/.test(x) ? parseFloat(x) : trNum(x)) || 0; }
   IMP.map.forEach(function (f, i) { if (f) v[f] = row[i]; });
   o.l = 0; o.w = 0; o.h = 0;
   if (v.dims) {
-    var ns = String(v.dims).replace(/,/g, '.').match(/\d+(\.\d+)?/g) || [];
-    if (ns.length >= 3) { o.l = parseFloat(ns[0]) * k; o.w = parseFloat(ns[1]) * k; o.h = parseFloat(ns[2]) * k; }
-  } else { o.l = (trNum(v.l) || 0) * k; o.w = (trNum(v.w) || 0) * k; o.h = (trNum(v.h) || 0) * k; }
+    var ns = String(v.dims).match(/\d[\d.,]*/g) || [];
+    if (ns.length >= 3) { o.l = olcu(ns[0]) * k; o.w = olcu(ns[1]) * k; o.h = olcu(ns[2]) * k; }
+  } else { o.l = olcu(v.l) * k; o.w = olcu(v.w) * k; o.h = olcu(v.h) * k; }
   ['l', 'w', 'h'].forEach(function (q) { o[q] = Math.max(0, Math.round(o[q] * 10) / 10) || 0; });
   var q = trNum(v.qty); o.qty = q >= 1 ? Math.floor(q) : 1;
   // Ağırlık: adet başı sütunu doluysa o alınır; yoksa satır toplamı adede bölünür (gram hassasiyetinde)
@@ -107,6 +120,7 @@ function impRow(row, find) {
   o.kg = kg > 0 ? kg : kt > 0 ? Math.round(kt / o.qty * 1000) / 1000 : 0;
   var py = trNum(v.pay); o.pay = py > 0 ? py * k : 0;
   o.code = str(v.code, 60).trim(); o.name = str(v.name, 60).trim(); o.firm = str(v.firm, 60).trim(); o.note = str(v.note, 80).trim();
+  o.adsiz = fold(v.stop) === 'adsiz durak' && !fold(v.stopCode);   // bu programın verdiği dosyada adı ve kodu yazılmamış durak
   o.stop = fold(v.stop) === 'adsiz durak' ? '' : v.stop; o.stopCode = v.stopCode;
   // ADR: "3", "Sınıf 3", "4.1" gibi yazılır; listede olmayan sınıf alınmaz
   var ac = String(v.adrCls == null ? '' : v.adrCls).replace(',', '.').match(/\d(\.\d)?/);
@@ -134,15 +148,17 @@ function impPreview() {
   return 'İlk satır şöyle okunacak: ' + a.join(', ') + '.';
 }
 function impApply() {
-  var m = ST.model, data = IMP.header ? IMP.rows.slice(1) : IMP.rows, map = IMP.map, added = 0, newStops = 0, miss = 0, recs = Object.create(null), idx = codeIndex(), kept = 0;
+  var m = ST.model, data = IMP.header ? IMP.rows.slice(1) : IMP.rows, map = IMP.map, added = 0, newStops = 0, miss = 0, recs = Object.create(null), idx = codeIndex(), kept = 0, ust = null;
   var dims = map.indexOf('dims') >= 0 || (map.indexOf('l') >= 0 && map.indexOf('w') >= 0 && map.indexOf('h') >= 0);
   if (!dims && map.indexOf('code') < 0) { toast('Boy, en ve yükseklik sütunlarını (ya da tek "Ölçü" sütununu) seçin.'); return; }
   function find(code) { return idx[normCode(code)] || null; }
-  function stopFor(name, code) {
+  function stopFor(name, code, adsiz) {
     var fn = fold(name), fc = fold(code), i, s;
     if (!fn && !fc) {
-      if (m.stops.length) return m.stops[0];
-      s = { id: uid('s') + '0', name: '', code: '', c: 0 };   // boş planda durak sütunu yoksa adsız bir durak açılır
+      s = adsiz ? m.stops.filter(function (x) { return !fold(x.name) && !fold(x.code); })[0] : m.stops[0];
+      if (s) return s;
+      if (m.stops.length) newStops++;
+      s = { id: uid('s') + '0', name: '', code: '', c: nextSlot(m.stops) };   // boş planda durak sütunu yoksa adsız bir durak açılır
       m.stops.push(s); return s;
     }
     for (i = 0; i < m.stops.length; i++) { s = m.stops[i]; if ((!fn || fold(s.name) === fn) && (!fc || fold(s.code) === fc)) return s; }
@@ -154,7 +170,9 @@ function impApply() {
   data.forEach(function (row) {
     var o = impRow(row, find);
     if (!o) return;   // boş satır: mal da durak da açılmaz
-    var sid = stopFor(o.stop, o.stopCode).id, it = o.tpl ? tplToItem(o.tpl, sid) : defItem(o.kind, sid);
+    // Excel'de durak hücresi birleştirilmişse ad yalnızca ilk satırda yazar: durağı boş satır, üstündeki satırın durağına gider
+    ust = ust && !o.adsiz && !fold(o.stop) && !fold(o.stopCode) ? ust : stopFor(o.stop, o.stopCode, o.adsiz);
+    var sid = ust.id, it = o.tpl ? tplToItem(o.tpl, sid) : defItem(o.kind, sid);
     it.id = uid('i') + added;
     ['l', 'w', 'h', 'qty', 'kg', 'pay', 'code', 'name', 'firm', 'note', 'adrCls', 'adrUn'].forEach(function (f) { it[f] = o[f]; });
     fixItemFields(it);

@@ -34,13 +34,19 @@ class Ekran {
   async ac(cihaz = TEL, bellek, webglYok, adres = ADRES) {
     if (this.c) await this.c.close();
     this.c = await tarayici.newContext({ ...cihaz, acceptDownloads: true });
+    this.c.setDefaultTimeout(12000);
     if (webglYok) await this.c.addInitScript(() => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : g.call(this, t, ...a); }; });
     if (bellek) await this.c.addInitScript((m) => { if (!localStorage.getItem('test.kuruldu')) { localStorage.setItem('test.kuruldu', '1'); for (const k in m) localStorage.setItem(k, m[k]); } }, bellek);
-    this.p = await this.c.newPage();
-    this.p.on('pageerror', (e) => this.hata.push('sayfa hatası: ' + (e.stack || e)));
-    this.p.on('console', (m) => { if (m.type() === 'error') this.hata.push('konsol: ' + m.text()); });
-    await this.p.goto(adres, { waitUntil: 'load' });
-    await this.p.waitForFunction(() => window.__tir && window.__tir.ST.plan);
+    this.p = await this.pencere(adres);
+  }
+  // Aynı tarayıcıda bir pencere daha: kayıtlar ortaktır
+  async pencere(adres = ADRES) {
+    const p = await this.c.newPage();
+    p.on('pageerror', (e) => this.hata.push('sayfa hatası: ' + (e.stack || e)));
+    p.on('console', (m) => { if (m.type() === 'error') this.hata.push('konsol: ' + m.text()); });
+    await p.goto(adres, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.__tir && window.__tir.ST.plan);
+    return p;
   }
   ol(kosul, ne) { this.n++; if (!kosul) this.hata.push(ne); }
   bas(s) { return this.p.locator(s).first().click(); }
@@ -208,6 +214,19 @@ const SENARYO = {
     e.ol(JSON.stringify(sirali.map(sade(eski))) === JSON.stringify(g.model.items.map(sade(g.model))), 'gidiş dönüşte liste değişti:\n' + sirali.map(sade(eski)).join('\n') + '\n→\n' + g.model.items.map(sade(g.model)).join('\n'));
   },
 
+  // Excel'in gerçek listelerinde görülenler: hücre içinde satır sonu, birleştirilmiş durak hücresi, binlik noktalı milimetre
+  async excelHucre(e) {
+    const al = async (t, birim) => { await e.bas('[data-act="import"]'); if (await e.p.locator('[data-act="sampleNew"]').count()) await e.bas('[data-act="sampleNew"]'); await e.yaz('#impText', t); await e.bas('[data-act="impParse"]'); if (birim) await e.p.selectOption('#impUnit', birim); await e.bas('[data-act="impApply"]'); return e.bir('excel ' + (birim || 'cm')); };
+    await e.ac(); let d = await al('Durak\t"Mal\nadı"\t"Boy\n(cm)"\tEn\tYükseklik\tAdet\nAlmanya\t"Kazak\nerkek"\t60\t40\t40\t5\n\tHalı\t100\t40\t40\t2\nAvusturya\tBoru 5"\t120\t20\t20\t3\n\tTop\t150\t30\t30\t4');
+    const oz = (m) => m.items.map((i) => m.stops.find((s) => s.id === i.stop).name + ':' + i.name + ' ' + [i.l, i.w, i.h, i.qty].join('x')).join(' | ');
+    e.ol(oz(d.model) === 'Almanya:Kazak erkek 60x40x40x5 | Almanya:Halı 100x40x40x2 | Avusturya:Boru 5" 120x20x20x3 | Avusturya:Top 150x30x30x4', oz(d.model));
+    await e.ac(); d = await al('Mal\tÖlçü\tAdet\nDolap\t1.200x800x1.500\t2\nKutu\t400x300x250,5\t3', 'mm'); e.ol(/Dolap 120x80x150x2 \| .*Kutu 40x30x25.1x3/.test(oz(d.model)), oz(d.model));
+    await e.ac(); d = await al('Mal\tBoy\tEn\tYükseklik\tAdet\nDolap\t1.200\t0.800\t1,5\t2', 'm'); e.ol(/Dolap 120x80x150x2/.test(oz(d.model)), oz(d.model));
+    // programın verdiği dosyada adsız durak "Adsız durak" yazar: üstündeki satırın durağına karışmaz, ayrı durak kalır
+    await e.ac(); d = await al('Durak\tMal\tBoy\tEn\tYükseklik\tAdet\nAlmanya\tKazak\t60\t40\t40\t5\nAdsız durak\tHalı\t100\t40\t40\t2\nAdsız durak\tTop\t150\t30\t30\t4');
+    e.ol(oz(d.model) === 'Almanya:Kazak 60x40x40x5 | :Halı 100x40x40x2 | :Top 150x30x30x4' && d.model.stops.length === 2, d.model.stops.length + ' durak, ' + oz(d.model));
+  },
+
   // Plan bağlantıyla ve karekodla başka telefona gider; orada aynı listeyle, aynı yerleşimle açılır
   async baglanti(e) {
     const sirali = (o) => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((a) => [a, v[a]])) : v));
@@ -356,6 +375,51 @@ const SENARYO = {
     await e.ac(); await e.mal(YENI, { durak: 0 }); await e.bas('#saveBtn'); if (await e.p.locator('#askIn').count()) await e.bas('[data-act="confirmOk"]'); const d = await e.bir('kaydedildi'); await e.bas('[data-act="records"]'); e.ol(await e.p.locator('[data-act="openPlan"]').count() === 1, 'plan listede yok'); await e.bas('[data-act="newPlan"]'); const b = await e.bir('yeni plan boş'); e.ol(!b.model.items.length && !b.cizim.blocks.length, 'boş değil');
     await e.bas('[data-act="records"]'); await e.bas('[data-act="openPlan"]'); const g = await e.bir('kayıtlı plan açıldı'); e.ol(JSON.stringify(g.plan.blocks) === JSON.stringify(d.plan.blocks), 'kayıtlı düzen değişti');
     await e.bas('[data-act="records"]'); await e.bas('[data-act="copyPlan"]'); const k = await e.bir('plan kopyası'); e.ol(k.model.id !== g.model.id && /kopya/.test(k.model.name), 'kopya ' + k.model.name);
+  },
+
+  // Program iki pencerede açık (uygulama ve tarayıcı sekmesi): biri öbürünün kaydettiğini silmez, sildiğini geri getirmez
+  async ikiPencere(e) {
+    await e.ac(); const a = e.p, b = await e.pencere(), adet = (p) => p.evaluate(() => __tir.ST.model.items[0].qty), nokta = (p) => p.evaluate(() => document.getElementById('saveBtn').classList.contains('dirty'));
+    const plan = (p, ad) => p.evaluate((n) => { const m = JSON.parse(JSON.stringify(__tir.ST.model)); m.id = 'p' + n; m.name = n; m.sample = false; __tir.ST.model = m; __tir.ST.rev = 0; __tir.ST.dirty = true; __tir.recalc(); __tir.renderAll(); }, ad);
+    const kaydet = (p) => p.locator('#saveBtn').click(), bellek = (k) => a.evaluate((c) => Object.values(JSON.parse(localStorage.getItem('tir.v2.c.' + c) || '{}')).map((x) => x.code || x.name).sort().join(), k);
+    const degis = async (p, n) => { await p.locator('.good .g-main').first().click(); await p.fill('#f-qty', String(n)); await p.locator('[data-act="itSave"]').click(); await p.waitForFunction(() => !__tir.ST.plan.busy); };
+    const ac = async (p, id) => { await p.locator('[data-act="records"]').click(); await p.locator('[data-act="openPlan"][data-id="' + id + '"]').click(); await p.waitForFunction((i) => __tir.ST.model.id === i, id); };
+    await plan(a, 'Birinci'); await kaydet(a); await plan(b, 'İkinci'); await kaydet(b); e.ol(await bellek('plans') === 'Birinci,İkinci', 'öbür pencerenin planı silindi: ' + await bellek('plans'));
+    await a.locator('[data-act="records"]').click(); await a.waitForFunction(() => document.querySelectorAll('#kPlans li').length === 2, null, { timeout: 3000 }).catch(() => e.ol(false, 'öbür pencerede kaydedilen plan listede görünmüyor'));
+    await a.locator('[data-act="delRec"][data-id="pİkinci"]').click(); await a.locator('[data-act="confirmOk"]').click(); await a.locator('[data-act="closeModal"]').first().click(); await plan(b, 'Üçüncü'); await kaydet(b); e.ol(await bellek('plans') === 'Birinci,Üçüncü', 'silinen plan geri geldi ya da kayıt kayboldu: ' + await bellek('plans'));
+    for (const [p, k] of [[a, 'KOD-A'], [b, 'KOD-B']]) { await p.locator('[data-act="addItemNew"]').first().click(); for (const [f, v] of [['code', k], ['name', 'Mal ' + k], ['l', 40], ['w', 40], ['h', 40], ['qty', 3]]) await p.fill('#f-' + f, String(v)); await p.locator('[data-act="itSave"]').click(); }
+    e.ol(await bellek('templates') === 'KOD-A,KOD-B', 'öbür pencerede hatırlanan mal silindi: ' + await bellek('templates'));
+    // firma bilgisi: biri adı yazar, öbürü ücret katsayısını değiştirir
+    await a.evaluate(() => { __tir.Store.pref('firm', { name: 'Deneme Nakliyat', info: '', logo: '', ldmKg: 1750, m3Kg: 333 }); }); await b.waitForTimeout(80); await b.locator('[data-act="report"]').first().click(); await b.evaluate(() => document.querySelectorAll('#modal details').forEach((x) => { x.open = true; })); await b.fill('[data-firm="ldmKg"]', '1800'); await b.keyboard.press('Tab'); await b.locator('#modal [data-act="closeModal"]').first().click();
+    e.ol(await a.evaluate(() => { const f = __tir.Store.pref('firm'); return f.name + f.ldmKg; }) === 'Deneme Nakliyat1800', 'öbür pencerede yazılan firma adı silindi');
+    // aynı plan iki pencerede: burada değişmediyse yeni hâli gelir, değiştiyse kaydederken sorulur
+    await kaydet(a); await kaydet(b); await ac(a, 'pBirinci'); await ac(b, 'pBirinci'); await degis(a, 111); await kaydet(a); await b.waitForFunction(() => __tir.ST.model.items[0].qty === 111, null, { timeout: 3000 }).catch(() => e.ol(false, 'öbür pencerede kaydedilen hâl gelmedi')); e.ol(!await nokta(b), 'gelen plan kaydedilmemiş görünüyor');
+    await degis(b, 55); await degis(a, 222); await kaydet(a); await b.waitForTimeout(80); e.ol(await adet(b) === 55, 'kaydedilmemiş değişikliğin üstüne yazıldı'); await kaydet(b); e.ol(/başka bir hâli var/.test(await b.textContent('#modal')), 'sormadan üstüne yazdı'); if (CEK) await b.screenshot({ path: join(CEK, 'ikiPencere-soru.png') });
+    await b.locator('[data-act="confirmOk"]').click(); const k = await a.evaluate(() => Object.values(JSON.parse(localStorage.getItem('tir.v2.c.plans'))).map((x) => x.name + '=' + x.model.items[0].qty).sort().join()); e.ol(/Birinci \(2\)=55/.test(k) && /Birinci=222/.test(k), 'iki hâl de durmuyor: ' + k);
+    await ac(b, 'pBirinci'); await degis(b, 66); await degis(a, 77); await kaydet(a); await b.waitForTimeout(80); await kaydet(b); await b.locator('[data-act="confirmAlt"]').click(); e.ol(await a.evaluate(() => JSON.parse(localStorage.getItem('tir.v2.c.plans')).pBirinci.model.items[0].qty) === 66, 'üzerine yazılmadı');
+    // iki pencerede iki ayrı kaydedilmemiş plan: sayfa yenilenince her pencere kendi planıyla açılır
+    await plan(a, 'Burada açık'); await plan(b, 'Orada açık'); await a.reload(); await a.waitForFunction(() => window.__tir && __tir.ST.plan); e.ol(await a.evaluate(() => __tir.ST.model.name) === 'Burada açık' && await nokta(a), 'yenilenen pencere öbürünün planıyla açıldı');
+  },
+
+  // Kaydedilmemiş değişiklik, sayfa yenilense de bilinir: başka plan açılırken sorulur
+  async kaydedilmemis(e) {
+    const yenile = async () => { await e.p.reload(); await e.p.waitForFunction(() => window.__tir && __tir.ST.plan && !__tir.ST.plan.busy); }, nokta = () => e.p.evaluate(() => document.getElementById('saveBtn').classList.contains('dirty')), kayit = (ad) => e.p.evaluate((n) => { const r = __tir.Store.list('plans').find((x) => x.name === n); return r && r.model.items[0].qty; }, ad);
+    const degis = async (n) => { await e.bas('.good .g-main'); await e.yaz('#f-qty', n); await e.bas('[data-act="itSave"]'); await e.bekleHesap(); }, ac = async (ad) => { await e.bas('[data-act="records"]'); await e.p.locator('#kPlans li', { hasText: ad }).first().locator('[data-act="openPlan"]').click(); };
+    await e.ac(); await yenile(); e.ol(!await nokta(), 'örnek yük kaydedilmemiş görünüyor');
+    await e.mal(YENI, { durak: 0 }); await e.p.evaluate(() => { __tir.ST.model.name = 'Kalan'; }); await e.bas('#saveBtn'); await e.p.evaluate(() => { __tir.setStep(1); document.querySelector('[data-act="done"]').click(); __tir.setStep(__tir.ST.plan.blocks.length); }); e.ol(await nokta(), '"yüklendi" işareti kaydedilmemiş sayılmadı'); await e.bas('#saveBtn'); await yenile(); e.ol(!await nokta(), 'kaydedilmiş plan yenilenince kaydedilmemiş görünüyor');
+    await e.bas('[data-act="records"]'); await e.bas('[data-act="copyPlan"]'); await e.p.evaluate(() => { __tir.ST.model.name = 'Diğeri'; }); await e.bas('#saveBtn'); await degis(31); await yenile(); e.ol(await nokta(), 'yenilenince kaydedilmemiş değişiklik unutuldu');
+    await ac('Kalan'); e.ol(/"Diğeri" planında kaydedilmemiş değişiklikler var/.test(await e.p.textContent('#modal')), 'başka plan açılırken sormadı'); await e.resim('soru'); await e.bas('[data-act="confirmOk"]'); await e.p.waitForFunction(() => __tir.ST.model.name === 'Kalan'); e.ol(await kayit('Diğeri') === 31, 'Kaydet ve devam et kaydetmedi'); e.ol(!await nokta(), 'açılan plan kaydedilmemiş görünüyor');
+    await degis(77); await ac('Diğeri'); await e.bas('[data-act="confirmAlt"]'); await e.p.waitForFunction(() => __tir.ST.model.name === 'Diğeri'); e.ol(await kayit('Kalan') !== 77, 'Kaydetmeden devam et kaydetti');
+    await e.bas('[data-act="records"]'); await e.bas('[data-act="openPlan"]'); await e.p.waitForTimeout(80); e.ol(await e.p.locator('#modal').isHidden(), 'kaydedilmiş plan için gereksiz soru');
+  },
+
+  // Tarayıcının kayıt yeri dolarsa söylenir; yer açılınca kayıt sürer
+  async doluBellek(e) {
+    await e.ac(); await e.mal(YENI, { durak: 0 }); await e.p.evaluate(() => { __tir.ST.model.name = 'Sığmayan'; });
+    await e.p.evaluate(() => { let n = 4e6, k = 0; while (n > 0) { try { localStorage.setItem('dolgu' + k, 'x'.repeat(n)); k++; } catch (x) { n = Math.floor(n / 2); } } }); await e.mal({ ...YENI, kod: 'YER-1', ad: 'Yer yokken eklenen' }, { durak: 1 });
+    await e.p.waitForFunction(() => /kayıt yeri doldu/.test(document.getElementById('banner').textContent), null, { timeout: 3000 }).catch(() => {}); e.ol(/kayıt yeri doldu/.test(await e.p.textContent('#banner')), 'yerin dolduğu söylenmedi'); await e.resim('dolu'); await e.bas('#saveBtn'); e.ol(/yazılamadı/.test(await e.p.textContent('#toast')) && await e.p.evaluate(() => document.getElementById('saveBtn').classList.contains('dirty')), 'yazılamayan plan kaydedilmiş görünüyor');
+    await e.p.evaluate(() => { Object.keys(localStorage).filter((k) => /^dolgu/.test(k)).forEach((k) => localStorage.removeItem(k)); }); await e.bas('#saveBtn'); e.ol(/^Kaydedildi/.test(await e.p.textContent('#toast')) && !/kayıt yeri doldu/.test(await e.p.textContent('#banner')), 'yer açılınca kaydetmedi'); e.ol(await e.p.evaluate(() => JSON.stringify(localStorage.getItem('tir.v2.c.templates'))).then((x) => /YER-1/.test(x)), 'yer yokken hatırlanan mal sonradan yazılmadı');
+    const gun = (f) => e.p.evaluate((dk) => { const d = new Date(); d.setHours(0, dk, 0, 0); __tir.Store.pref('bkLast', d.getTime()); document.querySelector('[data-act="records"]').click(); const t = document.getElementById('kYed').querySelector('summary').textContent; document.querySelector('#modal [data-act="closeModal"]').click(); return t; }, f); e.ol(/dün alındı/.test(await gun(-10)), 'dün geceki yedek: ' + await gun(-10)); e.ol(/bugün alındı/.test(await gun(0)), 'bugünkü yedek: ' + await gun(0)); e.ol(/2 gün önce/.test(await gun(-1450)), 'iki günlük yedek: ' + await gun(-1450));
   },
 
   async ikinciTir(e) { await e.ac(); await e.mal({ ...YENI, adet: 900 }, { durak: 0 }); const d = await e.bir('fazla mal'); const dis = d.plan.unplaced.reduce((a, u) => a + u.qty, 0); await e.bas('[data-tab="ozet"]'); await e.bas('[data-act="secondTruck"]'); await e.bas('[data-act="confirmOk"]'); const g = await e.bir('ikinci tır'); e.ol(g.model.items.reduce((a, i) => a + i.qty, 0) === dis && /2\. tır/.test(g.model.name), 'ikinci tırdaki parça ' + g.model.name); await e.bas('[data-act="records"]'); await e.p.evaluate(() => [...document.querySelectorAll('[data-act="openPlan"]')].find((b) => /1\. tır/.test(b.closest('li').textContent)).click()); await e.p.waitForTimeout(100); if (await e.p.locator('[data-act="confirmOk"]').count()) await e.bas('[data-act="confirmOk"]'); const b = await e.bir('birinci tır', { sira: false }); e.ol(!b.plan.unplaced.length, 'birinci tırda dışarıda mal var'); },

@@ -68,7 +68,7 @@ function readCode(text) {
 }
 // ek: bağlantıyla gelen planda { man: elle düzeltilmiş mi, done: yüklenmiş blokların sıraları }
 function loadModel(m, snap, packed, ek) {
-  ST.model = fixModel(clone(m));
+  ST.model = fixModel(clone(m)); ST.rev = 0;
   ST.ui.hidden = {}; ST.ui.upTo = 0; ST.ui.sel = null; ST.ui.move = false; ST.ui.focus = null; ST.ui.fresh = null; ST.ui.cut = null;
   // Koddaki kısa yerleşim (otomatik plan) tam kayda çevrilir; listeyle tutmuyorsa planRestore reddeder ve plan yeniden hesaplanır.
   if (!snap && packed) {

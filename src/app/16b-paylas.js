@@ -132,22 +132,14 @@ function readLink(text) {
   var s = String(text || '');
   return oku(s).then(null, function () { return oku(s.replace(/\s+/g, '')); });   // mesaj uygulaması bağlantıyı satırlara bölmüş olabilir
 }
-// Açık plan kayıtlarda aynen duruyor mu? Sayfa yeni açıldıysa ST.dirty bunu bilmez: taslak kayıtla karşılaştırılır.
-function planSaved() {
-  if (!ST.model.items.length || ST.model.sample) return true;
-  var r = Store.get('plans', ST.model.id), s = planSnap();
-  function oz(x) { return x ? JSON.stringify([x.blocks, x.done]) : ''; }
-  return !ST.dirty && !!r && JSON.stringify(r.model) === JSON.stringify(ST.model) && oz(r.manual) === oz(s);
-}
 function openLink(text) {
   readLink(text).then(function (o) {
     function ac() {
       closeModal(); loadModel(o.m, null, o.c, o); ST.dirty = true; dirtyDot(); goTab('mallar');
       toast('Plan açıldı: ' + ST.model.name + '. Saklamak için Kaydet düğmesine basın.', 6000);
     }
-    if (planSaved()) { ac(); return; }
+    if (!unsaved()) { ac(); return; }
     confirmBox('Gelen plan açılsın mı?', '"' + (str(o.m.name, 80) || 'Plan') + '" açılmadan önce ekrandaki "' + ST.model.name + '" planı kaydedilir.', 'Kaydet ve aç', function () {
-      if (!ST.model.name || ST.model.name === 'Yeni plan') ST.model.name = planName();
       if (doSave(true)) ac();
     });
   }, function () {

@@ -14,7 +14,7 @@ Tır ve konteyner yükünü planlayan, telefonda ve bilgisayarda çalışan tek 
 - **Telefona eklenir, internetsiz açılır.** Excel ve barkod okuma da internetsiz çalışır.
 - **Barkod, Excel, PDF.** Koddan malın ölçüleri kendiliğinden gelir. Excel listesi okunur, Excel ve PDF çıkar. Rapor Türkçe, İngilizce ve Rusçadır.
 
-Kayıtlar cihazda, tarayıcının belleğinde durur; tarayıcı verisi silinirse kaybolur. Ara ara Planlar penceresinden yedek dosyası alın. Uygulama Claude içinde açılırsa ve izin varsa kayıtlar hesaptaki kopyayla da eşitlenir.
+Kayıtlar cihazda, tarayıcının belleğinde durur; tarayıcı verisi silinirse kaybolur. Ara ara Planlar penceresinden yedek dosyası alın. Program aynı anda iki pencerede açık olabilir: biri öbürünün kaydettiğini silmez, aynı plan iki yerde değiştiyse kaydederken hangisinin kalacağı sorulur. Uygulama Claude içinde açılırsa ve izin varsa kayıtlar hesaptaki kopyayla da eşitlenir.
 
 ## Açmak
 
