@@ -33,9 +33,9 @@ function fotoRefresh() {
   fotoTx('readonly', function (s) { return s.index('plan').getAll(id); }).then(function (rows) {
     if (!ST.model || ST.model.id !== id) return;
     FOTO.list = (rows || []).sort(function (a, b) { return a.time - b.time; });
-    renderStepCard(); renderAdimlar(); renderFotoDlg();
+    renderStepCard(); renderAdimlar(); renderOuts(); renderFotoDlg();
     var c = $('repForm'); if (c && REP) { c.innerHTML = repFormHtml(); }
-  }, function () { FOTO.list = []; renderStepCard(); renderAdimlar(); });
+  }, function () { FOTO.list = []; renderStepCard(); renderAdimlar(); renderOuts(); });
 }
 // Uzun kenar en çok 1600 px, JPEG (yaklaşık 200–400 KB)
 function fotoShrink(file) {
