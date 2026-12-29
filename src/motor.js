@@ -1,17 +1,23 @@
 /* Tır yükleme motoru. Birim: cm ve kg.
    Eksenler: x = kabin (0) → kapı (L), y = sol duvar (0) → sağ duvar (W), z = zemin (0) → tavan (H).
-   Yük "blok" olarak dizilir: aynı maldan, aynı duruşta nx sıra × ny yan yana × nz kat. */
+   Yük "blok" olarak dizilir: aynı maldan, aynı duruşta nx sıra × ny yan yana × nz kat.
+   Dökme rolik (kumaş topu) kutu değildir: yığını istif.js hesaplar, bloğunda her roliğin yeri (rl) ayrıca yazar. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.TirEngine = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./istif.js'));
+  else root.TirEngine = factory(root.TirIstif);
+})(typeof self !== 'undefined' ? self : this, function (I) {
   'use strict';
-  var EPS = 1e-6, TOL = 1e-3;
+  var EPS = 1e-6, TOL = 1e-3, TASMA = 80;   // TASMA: demirin üstündeki palet, yanındaki en çok bu genişlikte (cm) boşluğa taşabilir
 
   function num(v, d) { v = Number(v); return isFinite(v) ? v : (d === undefined ? 0 : d); }
   function nowMs() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); }
 
-  function kindOf(raw) { return (raw.kind === 'palet' || raw.kind === 'diger' || raw.kind === 'ozel') ? raw.kind : 'koli'; }
+  // Malın dizilişteki türü: paletli rolik palet gibi, çuval koli gibi, demir "diğer" gibi dizilir
+  function dokme(raw) { return raw.kind === 'rolik' && raw.shape !== 'paletli'; }
+  function kindOf(raw) {
+    if (raw.kind === 'palet' || raw.kind === 'diger' || raw.kind === 'ozel') return raw.kind;
+    return raw.kind === 'demir' ? 'diger' : raw.kind === 'rolik' ? (dokme(raw) ? 'rolik' : 'palet') : 'koli';
+  }
 
   /* ---------- duruşlar ---------- */
   // dik: yükseklik yukarı · yan: en ya da boy yukarı · ters: baş aşağı (ölçü olarak dik ile aynı)
@@ -60,21 +66,26 @@
   function prep(input) {
     var stops = input.stops || [], ord = {}, i, door = doorOf(input.truck);
     for (i = 0; i < stops.length; i++) ord[stops[i].id] = i + 1;
-    var items = [], bad = [];
+    var items = [], bad = [], rolik = [];
     (input.items || []).forEach(function (raw, idx) {
       var qty = Math.floor(num(raw.qty)), l = num(raw.l), w = num(raw.w), h = num(raw.h);
       if (!(l > 0 && w > 0 && h > 0) || qty < 1) { bad.push(raw.id); return; }
       var p = Math.max(0, num(raw.pay)), kind = kindOf(raw);
+      if (kind === 'rolik') {   // l: boy, w: çap
+        rolik.push({ id: raw.id, idx: idx, order: ord[raw.stop] || (stops.length + 1), qty: qty, kg: Math.max(0, num(raw.kg)), D: w + p, B: l + p, zemin: !!raw.zemin, ustYok: !!raw.ustYok,
+          kat: Math.floor(num(raw.kat)) > 0 ? Math.floor(num(raw.kat)) : (raw.ustYok ? 1 : 0), pv: (l + p) * (w + p) * (w + p) * Math.PI / 4, girer: !door || passDoor(w + p, w + p, door) });
+        return;
+      }
       items.push({
         id: raw.id, idx: idx, stop: raw.stop, order: ord[raw.stop] || (stops.length + 1),
-        kind: kind, sq: kind === 'koli', ustKg: Math.max(0, num(raw.ustKg)),
+        kind: kind, demir: raw.kind === 'demir', cik: Math.max(0, num(raw.cik)), cuval: raw.kind === 'cuval', sq: kind === 'koli', ustKg: Math.max(0, num(raw.ustKg)),
         qty: qty, kg: Math.max(0, num(raw.kg)), ustYok: !!raw.ustYok, zemin: !!raw.zemin,
         // "Üstüne mal konmaz": kat sayısı yazılmadıysa mal tek kat dizilir (kendi cinsi de üstüne konmaz); yazıldıysa kendi cinsinden en çok o kadar kat olur.
         kat: Math.floor(num(raw.kat)) > 0 ? Math.floor(num(raw.kat)) : (raw.ustYok ? 1 : 0), yanMax: Math.max(0, Math.floor(num(raw.yanMax))), pv: (l + p) * (w + p) * (h + p),
         orients: doorOrients(raw, kind, orientsOf(raw), door)   // kapıdan girmeyen duruşlar çıkar; hiçbiri girmiyorsa mal sığmayanlara düşer
       });
     });
-    return { items: items, bad: bad };
+    return { items: items, rolik: rolik, bad: bad };
   }
 
   function rankOf(it) { return it.ustYok ? 3 : (it.kind === 'diger' || it.kind === 'ozel' || it.zemin) ? 0 : it.kind === 'palet' ? 1 : 2; }
@@ -90,7 +101,7 @@
       if (it.zemin && !same) return 0;   // başka malın üstüne konmaz; kendi cinsinin üstüne (kat sınırı kadar) konabilir
       if (bi.ustYok && !same) return 0;
       if (it.kind !== 'koli' && bi.kind === 'koli') return 0;
-      if (it.kind !== 'koli' && it.kg > 0 && bi.kg > 0 && it.kg > bi.kg + EPS) return 0;
+      if (it.kind !== 'koli' && !bi.demir && it.kg > 0 && bi.kg > 0 && it.kg > bi.kg + EPS) return 0;   // demir taşır: üstündeki palet tek demirden ağır olabilir
       if (rules.heavy && it.kind === 'koli' && bi.kind === 'koli' && it.kg > 0 && bi.kg > 0 && it.kg > 2 * bi.kg + EPS) return 0;
       if (same) below = Math.max(below, b.cumKat || b.nz);
     }
@@ -122,6 +133,8 @@
       var o = it.orients[i];
       var my = Math.floor((Y + ty + TOL) / o.dy), mz = Math.floor((Z + tz + TOL) / o.dz), mx = Math.floor((X + tx + TOL) / o.dx);
       if (it.yanMax > 0) my = Math.min(my, it.yanMax - (cfg.blocks && cfg.S ? acrossUsed(cfg.blocks, it.id, cfg.S, o) : 0));   // "en fazla yan yana": uzun mallar arka arkaya dizilsin
+      // Demirin üstünde, kenarı demirden taşan boşluk: palet en az yarısıyla demire basmalı (taşan kenarı takoz taşır), koli taşmaz
+      if (cfg.S && cfg.S.kenar !== undefined) my = Math.min(my, Math.floor((cfg.S.kenar - cfg.S.y + TOL) / o.dy + (it.kind === 'koli' ? 0 : 0.5)));
       if (my < 1 || mz < 1 || mx < 1) continue;
       mz = Math.min(mz, lim, own);
       // Sıkışınca parçanın tabanı küçülür, altındakine binen basınç artar: kontrol küçülmüş tabanla yapılır.
@@ -296,6 +309,7 @@
       for (var i = 0; i < spaces.length; i++) {
         for (var j = i + 1; j < spaces.length; j++) {
           var a = spaces[i], b = spaces[j], m = null;
+          if (a.kenar !== b.kenar) continue;
           if (Math.abs(a.z - b.z) > TOL || Math.abs(a.dz - b.dz) > TOL) continue;   // üstünde mal asılı duran boşluk daha alçaktır, öbürüyle birleşmez
           if (Math.abs(a.x - b.x) < TOL && Math.abs(a.dx - b.dx) < TOL) {
             if (Math.abs(a.y + a.dy - b.y) < TOL) m = { x: a.x, y: a.y, z: a.z, dx: a.dx, dy: a.dy + b.dy, dz: a.dz };
@@ -307,6 +321,7 @@
           }
           if (m) {
             m.sup = a.sup.slice();
+            if (a.kenar !== undefined) m.kenar = a.kenar;
             for (var k = 0; k < b.sup.length; k++) if (m.sup.indexOf(b.sup[k]) < 0) m.sup.push(b.sup[k]);
             spaces.splice(j, 1); spaces.splice(i, 1); spaces.push(m);
             merged = true;
@@ -351,7 +366,7 @@
     var spaces, blocks = [], seq = 0;
     if (ctx && ctx.locked && ctx.locked.length) {
       blocks = engineBlocks(ctx.locked, items); seq = blocks.length;
-      spaces = carve(L, W, H, blocks);
+      spaces = blocks.some(function (b) { return b.item.demir; }) ? carveDemir(L, W, H, blocks) : carve(L, W, H, blocks);
     } else spaces = [{ x: 0, y: 0, z: 0, dx: L, dy: W, dz: H, sup: [] }];
 
     for (var gi = 0; gi < orders.length; gi++) {
@@ -417,11 +432,14 @@
           best.it.left -= best.count;
           spaces.splice(si, 1);
           var res = [];
-          if (!best.it.ustYok && S.dz - bz >= minDim - TOL) res.push({ x: S.x, y: S.y, z: S.z + bz, dx: bx, dy: by, dz: S.dz - bz, sup: [blk] });
-          if (S.dy - by >= minDim - TOL) res.push({ x: S.x, y: S.y + by, z: S.z, dx: bx, dy: S.dy - by, dz: S.dz, sup: null });
+          // Demirin yanında dar boşluk kaldıysa üstüne konacak palet oraya taşabilir; taşan kenarın altına takoz konacağından o boşluğa mal girmez
+          var tas = best.it.demir && S.z < TOL && !best.it.ustYok && S.dy - by > TOL && S.dy - by < TASMA && items.some(function (q) { return q.left > 0 && q.kind !== 'koli' && !q.zemin; }) ? S.dy - by : 0;
+          if (!best.it.ustYok && S.dz - bz >= minDim - TOL) res.push({ x: S.x, y: S.y, z: S.z + bz, dx: bx, dy: by + tas, dz: S.dz - bz, sup: [blk] });
+          if (tas && res.length) res[0].kenar = S.y + by;
+          if (!tas && S.dy - by >= minDim - TOL) res.push({ x: S.x, y: S.y + by, z: S.z, dx: bx, dy: S.dy - by, dz: S.dz, sup: null });
           if (S.dx - bx >= minDim - TOL) res.push({ x: S.x + bx, y: S.y, z: S.z, dx: S.dx - bx, dy: S.dy, dz: S.dz, sup: null });
           for (var ri = 0; ri < res.length; ri++) {
-            if (res[ri].sup === null) res[ri].sup = supUnder(S.sup, res[ri]);
+            if (res[ri].sup === null) { res[ri].sup = supUnder(S.sup, res[ri]); if (S.kenar !== undefined) res[ri].kenar = S.kenar; }
             spaces.push(res[ri]);
           }
           mergeSpaces(spaces);
@@ -515,6 +533,18 @@
   // Not: blokların .step alanını yerinde değiştirir. Çağıran, gerçek planın bloklarını değil kopyalarını vermeli.
   // loaded (isteğe bağlı): { blok kimliği: 1 } tıra yüklenmiş bloklar; sıranın başında kalırlar.
   function stepSort(blocks, loaded) {
+    if (!rolikVar(blocks)) return kutuSirala(blocks, loaded);
+    var out = [];
+    [true, false].forEach(function (yk) {
+      var l = blocks.filter(function (b) { return !!(loaded && loaded[b.id]) === yk; }), R = l.filter(function (b) { return b.rl; }), K;
+      if (R.every(function (b) { return b.step > 0; })) R.sort(function (a, b) { return a.step - b.step; });   // yığının kendi içindeki sırası korunur
+      K = kutuSirala(kutular(l));
+      I.sirala(K, R.map(kume), false).forEach(function (a) { if (a.u) a.u.forEach(function (i) { out.push(R[i]); }); else out.push(K[a.k]); });
+    });
+    out.forEach(function (b, i) { blocks[i] = b; b.step = i + 1; });
+    return blocks;
+  }
+  function kutuSirala(blocks, loaded) {
     var n = blocks.length, i, j;
     var key = function (a, b) {
       return (Math.round(a.x * 10) - Math.round(b.x * 10)) || (Math.round(a.z * 10) - Math.round(b.z * 10)) || (a.y - b.y);
@@ -546,6 +576,242 @@
     return blocks;
   }
 
+  /* ---------- dökme rolik (kumaş topu) ---------- */
+  /* Rolik bloğu: aynı maldan, aynı yerden başlayan ve tek adımda atılan rolikler. Kutu blokları gibi x, y, z, dx, dy, dz (dış ölçü) taşır; ny: adet, ux: boy, uy = uz: çap,
+     rl: [y, z, y, z, …] her roliğin ortası, bloğun köşesine göre · x0: yığının başladığı yer (yük boyuna kaydırıldıysa).
+     Yığın her zaman kutulardan hesaplanır: kutular değişince yigin() onu baştan kurar; yalnızca tıra yüklenmiş rolikler yerinde kalır. */
+  function rolikVar(blocks) { for (var i = 0; i < blocks.length; i++) if (blocks[i].rl) return true; return false; }
+  function kutular(blocks) { return blocks.filter(function (b) { return !b.rl; }); }
+  // Rolik bloklarını tek tek roliklere açar. yk: tıra yüklenmiş
+  function rolikleri(blocks, done) {
+    var out = [];
+    blocks.forEach(function (b) {
+      if (b.rl) for (var i = 0; i + 1 < b.rl.length; i += 2) out.push({ x0: b.x, x1: r2(b.x + b.dx), y: r2(b.y + b.rl[i]), z: r2(b.z + b.rl[i + 1]), r: b.uy / 2, id: b.item, order: b.order, step: b.step, blok: b.id, kat: 1, yk: !!(done && done[b.id]) });
+    });
+    return out;
+  }
+  function kume(b) { return { id: b.item, order: b.order, x0: b.x, x1: r2(b.x + b.dx), r: b.uy / 2, P: rolikleri([b]).map(function (q) { return [q.y, q.z]; }) }; }
+  // Yığının sınırları: iki yanda direk payı, üstte rolikleri elle atma payı
+  function rolikAyar(model) {
+    var t = model.truck || {}, W = num(t.W), H = num(t.H), pay = t.tente && num(t.direk) > 0 ? Math.max(0, num(t.direk) - num(t.offY)) : 0, en = num(t.rolH);
+    if (W - 2 * pay < 10) pay = 0;
+    return { L: num(t.L), W: W, H: H, pay: pay, yL: pay, yR: W - pay, zMax: Math.max(1, Math.min(H, en > 0 ? en : H - 8)), side: !!t.side, mix: !model.rules || model.rules.mix !== false };
+  }
+  // Rolik yığınının yeri, kutu dizen hesaba engel olarak: durak durak, boyuna dilimler (her dilim o boydaki roliklerin dış ölçüsü, altıyla birlikte)
+  function dilimle(R) {
+    var gr = {}, out = [];
+    R.forEach(function (q) { var k = q.order + (q.yk ? '|1' : '|0'); (gr[k] || (gr[k] = [])).push(q); });
+    Object.keys(gr).forEach(function (k) {
+      var l = gr[k], xs = [], son = null, i;
+      l.forEach(function (q) { if (xs.indexOf(q.x0) < 0) xs.push(q.x0); if (xs.indexOf(q.x1) < 0) xs.push(q.x1); });
+      xs.sort(function (a, b) { return a - b; });
+      for (i = 0; i + 1 < xs.length; i++) {
+        var a = xs[i], b = xs[i + 1], m = (a + b) / 2, y0 = Infinity, y1 = 0, z1 = 0;
+        if (b - a < 0.02) continue;
+        l.forEach(function (q) { if (q.x0 < m && q.x1 > m) { y0 = Math.min(y0, q.y - q.r); y1 = Math.max(y1, q.y + q.r); z1 = Math.max(z1, q.z + q.r); } });
+        if (!isFinite(y0)) { son = null; continue; }
+        y0 = Math.max(0, y0);
+        if (son && Math.abs(son.y - y0) < 0.5 && Math.abs(son.dy - y1 + y0) < 0.5 && Math.abs(son.dz - z1) < 0.5) { son.dx = son.ux = b - son.x; continue; }
+        son = { id: 'r' + (out.length + 1), item: '', order: l[0].order, x: a, y: y0, z: 0, dx: b - a, dy: y1 - y0, dz: z1, nx: 1, ny: 1, nz: 1, ux: b - a, uy: y1 - y0, uz: z1, n: 1, rk: 1, yk: l[0].yk };
+        out.push(son);
+      }
+    });
+    return out;
+  }
+  function parcaRolik(b, q, bosluk) {   // rolik kutuya giriyor mu (bosluk < 0) ya da değiyor mu (bosluk > 0)
+    if (Math.min(q.x1, b.x + b.dx) - Math.max(q.x0, b.x) < 0.05) return false;
+    var y = Math.max(b.y, Math.min(q.y, b.y + b.dy)) - q.y, z = Math.max(b.z, Math.min(q.z, b.z + b.dz)) - q.z, s = q.r + bosluk;
+    return y * y + z * z < s * s;
+  }
+  // Bloğun üst katındaki parçalardan birine binen en büyük ağırlık (kg). im: mal bilgisi · R (isteğe bağlı): dökme rolikler; ağırlıkları boylarına eşit yayılmış sayılır
+  // her (isteğe bağlı dizi): her parçaya binen ağırlık sırayla yazılır
+  function ustYuk(bb, blocks, im, R, her) {
+    var ups = blocks.filter(function (k) { return k.id !== bb.id && !k.rl && k.z >= bb.z + bb.dz - TOL && num((im[k.item] || {}).kg) > 0 && overlapXY(k, bb) > 0; }), top = 0, cx = bb.dx / bb.nx, cy = bb.dy / bb.ny;
+    var ur = R ? R.filter(function (q) { return q.z > bb.z + bb.dz && num((im[q.id] || {}).kg) > 0 && I.kes(q.x0, q.x1, bb.x, bb.x + bb.dx) > 0 && I.kes(q.y - q.r, q.y + q.r, bb.y, bb.y + bb.dy) > 0; }) : [];
+    if (ups.length || ur.length) for (var ci = 0; ci < bb.nx; ci++) for (var cj = 0; cj < bb.ny; cj++) {
+      var cell = { x: bb.x + ci * cx, y: bb.y + cj * cy, dx: cx, dy: cy }, sum = 0, ck;
+      for (ck = 0; ck < ups.length; ck++) { var u = ups[ck]; sum += overlapXY(cell, u) * u.nz * num(im[u.item].kg) / (u.ux * u.uy); }
+      for (ck = 0; ck < ur.length; ck++) { var q = ur[ck], ox = I.kes(q.x0, q.x1, cell.x, cell.x + cx), oy = I.kes(q.y - q.r, q.y + q.r, cell.y, cell.y + cy); if (ox > 0 && oy > 0) sum += ox * oy * im[q.id].kg / ((q.x1 - q.x0) * 2 * q.r); }
+      if (sum > top) top = sum;
+      if (her) her.push(sum);
+    }
+    return top;
+  }
+  // Kutuların istif hesabına verilen hâli. ust: üstüne rolik konabilir (koliye konmaz, ezilir; çuvala konur)
+  function istifKutu(kutu, im, done) {
+    return kutu.map(function (b) {
+      var it = im[b.item] || { ustYok: true }, lim = num(it.ustKg), yuk = [];
+      if (lim > 0) ustYuk(b, kutu, im, null, yuk);
+      return { x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, order: b.order, done: !!(done && done[b.id]), ust: !it.ustYok && (it.kind !== 'koli' || !!it.cuval), yan: true,
+        ustKg: lim, kg: num(it.kg), yuk: yuk, kutu: b };
+    });
+  }
+  // Verilen durakların roliklerini sırayla yığar. R: yerinde duran rolikler, yeniler ona eklenir · adet: { mal: yığılacak adet } · Dönen: { yeni, dis: { mal: sığmayan } }
+  function yiginla(P, pp, kutu, R, duraklar, adet, x0, done) {
+    var im = {}, dis = {}, yeni = [];
+    pp.items.forEach(function (it) { im[it.id] = it; });
+    var K = istifKutu(kutu, im, done);
+    duraklar.forEach(function (o) {
+      var tur = pp.rolik.filter(function (t) { if (t.order !== o || !(adet[t.id] > 0)) return false; if (!t.girer) dis[t.id] = adet[t.id]; return t.girer; }), bas = x0;
+      if (!tur.length) return;
+      tur.sort(function (a, b) { return (a.ustYok ? 1 : 0) - (b.ustYok ? 1 : 0) || b.D - a.D || b.B - a.B || a.idx - b.idx; });   // kalınlar önce; üstüne mal konmayanlar en üste
+      if (!P.mix) { K.forEach(function (b) { if (b.order > o) bas = Math.max(bas, b.x + b.dx); }); R.forEach(function (q) { if (q.order > o) bas = Math.max(bas, q.x1); }); }
+      K.forEach(function (b) { b.yan = b.order >= o; });   // önce inecek kutu rolikten sonra yüklenir: ona yaslanılmaz
+      var ayar = { L: P.L, x0: bas, zMax: P.zMax, yL: P.yL, yR: P.yR, order: o, side: P.side, kutu: K, rolik: R, az: K.some(function (b) { return b.order < o; }), tur: tur.map(function (t) { return { id: t.id, D: t.D, B: t.B, kg: t.kg, adet: adet[t.id], zemin: t.zemin, ustYok: t.ustYok, kat: t.kat }; }) };
+      var s = I.yigin(ayar), s2;
+      if (ayar.az && s.kalanN) { ayar.az = false; s2 = I.yigin(ayar); if (s2.kalanV < s.kalanV - 1) s = s2; }
+      s.R.forEach(function (q) { q.order = o; R.push(q); yeni.push(q); });
+      for (var k in s.kalan) dis[k] = s.kalan[k];
+    });
+    return { yeni: yeni, dis: dis };
+  }
+  function rolikDurak(pp, adet) {   // roliği olan duraklar, sonra inecek olan başta
+    var out = [];
+    pp.rolik.forEach(function (t) { if (adet[t.id] > 0 && out.indexOf(t.order) < 0) out.push(t.order); });
+    return out.sort(function (a, b) { return b - a; });
+  }
+  /* Kutular ve dökme rolikler birlikte dizilecekse: sonra inecek duraktan başlanır; bir durağa kadarki kutular boş yere dizilir, sonra o durağın rolikleri yığılır.
+     Böylece önce inecek kutu, sonra inecek roliğin yerini almaz. cur: yerinde kalan kutular · havuz: { mal: dizilecek kutu } · R: yerinde kalan rolikler · ilk: boş dorseye ilk dizmeyi yapan işlev
+     Dönen: { blocks: yeni kutular, left, idMax }. Aradaki yığınlar yalnızca yer tutar; kutular bitince rolikler baştan yığılır (yigin) ve aynı yere gelir. */
+  function asamali(model, pp, P, cur, havuz, done, idBase, R, x0, adet, ilk) {
+    var yeni = [], left = {}, ust = Infinity, id = Math.max(num(idBase), maxId(cur)), RR = R.slice(), ds = rolikDurak(pp, adet);
+    ds.concat([-1]).some(function (alt) {
+      var pl = {}, simdi = false, daha = false, f, k;
+      pp.items.forEach(function (it) { if (!(havuz[it.id] > 0) || it.order >= ust) return; if (it.order >= alt) { pl[it.id] = havuz[it.id]; simdi = true; } else daha = true; });
+      ust = alt;
+      if (simdi) {
+        f = ilk && !cur.length && !yeni.length && !RR.length ? ilk(pl) : fill(model, cur.concat(yeni, dilimle(RR)), pl, done, id);
+        id += f.blocks.length; yeni = yeni.concat(f.blocks);
+        for (k in f.left) left[k] = f.left[k];
+      }
+      if (!daha) return true;
+      yiginla(P, pp, cur.concat(yeni), RR, [alt], adet, x0, done);
+      return false;
+    });
+    return { blocks: yeni, left: left, idMax: id };
+  }
+  function rolikBlok(l, id, x0) {
+    var y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity, q = l[0];
+    l.sort(function (a, b) { return a.z - b.z || a.y - b.y; });
+    l.forEach(function (p) { y0 = Math.min(y0, p.y - p.r); y1 = Math.max(y1, p.y + p.r); z0 = Math.min(z0, p.z - p.r); z1 = Math.max(z1, p.z + p.r); });
+    var b = { id: id, item: q.id, order: q.order, x: r2(q.x0), y: r2(y0), z: r2(z0), dx: r2(q.x1 - q.x0), dy: r2(y1 - y0), dz: r2(z1 - z0), nx: 1, ny: l.length, nz: 1, ux: r4(q.x1 - q.x0), uy: r4(2 * q.r), uz: r4(2 * q.r), v: 'h', n: l.length, rl: [] };
+    l.forEach(function (p) { b.rl.push(r2(p.y - b.y), r2(p.z - b.z)); });
+    if (x0 > 0) b.x0 = x0;
+    return b;
+  }
+  // Yeni rolikleri yükleme sırasına göre bloklara böler. eski: numarası yeniden kullanılacak rolik blokları (aynı mal, aynı yer)
+  function rolikBlokla(kutu, yeni, eski, idBase, done, x0) {
+    var K = kutuSirala(kutu.filter(function (b) { return !(done && done[b.id]); }).map(cloneB)), out = [], id = idBase;
+    I.sirala(K, yeni.map(function (q) { return { id: q.id, order: q.order, x0: q.x0, x1: q.x1, r: q.r, P: [[q.y, q.z]] }; }), true).forEach(function (a) {
+      if (!a.u) return;
+      var l = a.u.map(function (i) { return yeni[i]; }), e = -1, i;
+      for (i = 0; i < eski.length && e < 0; i++) if (eski[i].item === l[0].id && Math.abs(eski[i].x - l[0].x0) < 0.5) e = i;
+      out.push(rolikBlok(l, e < 0 ? 'b' + (++id) : eski.splice(e, 1)[0].id, x0));
+      out[out.length - 1].step = 1e6 + out.length;   // yığın sırası; gerçek adım numarasını stepSort verir
+    });
+    return { blocks: out, idMax: id };
+  }
+  // Tıra yüklenmiş rolik blokları ve onları taşıyanlar yerinde kalır. Malı değişen, dayanağı kalmayan ya da yerine kutu gelen çıkar ("yüklendi" işareti de düşer).
+  function sabitRolik(pp, P, blocks, done) {
+    var by = {}, im = {}, bl = blocks.filter(function (b) { return b.rl; }), kutu = kutular(blocks), tut = [], deg = true;
+    pp.rolik.forEach(function (t) { by[t.id] = t; }); pp.items.forEach(function (it) { im[it.id] = it; });
+    function uyar(b) {
+      var t = by[b.item];
+      return !!t && t.girer && Math.abs(b.ux - t.B) < 0.02 && Math.abs(b.uy - t.D) < 0.02 && b.x > -0.05 && b.y > -0.05 && b.x + b.dx <= P.L + 0.05 && b.y + b.dy <= P.W + 0.05 && b.z + b.dz <= P.H + 0.05 &&
+        !rolikleri([b]).some(function (q) { return kutu.some(function (k) { return parcaRolik(k, q, -0.05); }); });
+    }
+    if (!done) return [];
+    bl.forEach(function (b) { if (done[b.id] && uyar(b)) tut.push(b); });
+    while (deg) {
+      deg = false;
+      bl.forEach(function (b) {
+        if (tut.indexOf(b) >= 0 || !uyar(b)) return;
+        var A = rolikleri([b]);   // sonradan aradaki deliğe sokulan rolik taşımaz: adımı daha sonradır
+        if (rolikleri(tut).some(function (q) { return !(b.step > q.step) && q.z - q.r > I.DEG && A.some(function (p) { var dy = q.y - p.y, dz = q.z - p.z, s = q.r + p.r + I.DEG; return dz > 0.5 && dy * dy + dz * dz < s * s && Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0) > 0.5; }); })) { tut.push(b); done[b.id] = 1; deg = true; }   // yüklenmiş roliği taşıyan da yüklenmiştir
+      });
+    }
+    pp.rolik.forEach(function (t) {   // adet azaldıysa en son yüklenen çıkar
+      var own = tut.filter(function (b) { return b.item === t.id; }).sort(function (a, b) { return (done[a.id] ? 1 : 0) - (done[b.id] ? 1 : 0) || (b.step || 0) - (a.step || 0); }), s = -t.qty;
+      own.forEach(function (b) { s += b.n; });
+      while (s > 0 && own.length) { var c = own.shift(); s -= c.n; tut.splice(tut.indexOf(c), 1); }
+    });
+    for (deg = true; deg;) {
+      deg = false;
+      var bos = rolikBosta(P, tut, kutu, im);
+      if (bos.length) { tut = tut.filter(function (b) { return !bos.some(function (q) { return q.blok === b.id; }); }); deg = true; }
+    }
+    bl.forEach(function (b) { if (done[b.id] && tut.indexOf(b) < 0) delete done[b.id]; });
+    return tut;
+  }
+  // Yerinde kalan bloklardaki rolikler, yığın hesabına girecek bilgileriyle (kendi cinsinden kaçıncı kat, ağırlık, üstüne mal konur mu)
+  function duranlar(pp, tut, done) {
+    var by = {}, R = rolikleri(tut, done);
+    pp.rolik.forEach(function (t) { by[t.id] = t; });
+    R.sort(function (a, b) { return a.z - b.z; });
+    R.forEach(function (c, i) {
+      var t = by[c.id] || {};
+      c.done = c.yk; c.kg = num(t.kg); c.ustYok = !!t.ustYok;
+      for (var j = 0; j < i; j++) {
+        var q = R[j], dy = c.y - q.y, dz = c.z - q.z, s = q.r + c.r + I.DEG;
+        if (q.id === c.id && dy * dy + dz * dz < s * s && dz > 0.12 * s && I.kes(q.x0, q.x1, c.x0, c.x1) > 0.5) c.kat = Math.max(c.kat, q.kat + 1);
+      }
+    });
+    return R;
+  }
+  // Yerinde duramayan (dayanağı olmayan) rolikler
+  function rolikBosta(P, bl, kutu, im) {
+    var R = rolikleri(bl), K = istifKutu(kutu, im);
+    R.sort(function (a, b) { return a.z - b.z; });
+    return R.filter(function (c) {
+      var C = R.filter(function (q) { var s = q.r + c.r + I.DEG; return q !== c && q.z < c.z && Math.abs(q.y - c.y) < s && c.z - q.z < s && Math.min(q.x1, c.x1) - Math.max(q.x0, c.x0) > 0.5; });
+      var k = I.tutunur(c, C, K, P.yL, P.yR) || I.tutunur(c, C, K, 0, P.W);   // yüklenmiş rolik, direk ayarı sonradan değiştiyse duvara dayalı sayılır
+      if (k) c.kat = k;
+      return !k;
+    });
+  }
+  /* Dökme rolikleri, yerinde duran kutuların üstüne ve çevresine baştan yığar; kutulara dokunmaz. Aynı kutular için sonuç hep aynıdır.
+     done: { blok kimliği: 1 } yüklenmiş olanlar (yerinde kalamayan rolik bloğunun işareti silinir). Dönen: { blocks: hepsi, unplaced: [sığmayan rolikler], idMax } */
+  function yigin(model, blocks, done, idBase) {
+    var pp = prep(model), P = rolikAyar(model), kutu = kutular(blocks).map(cloneB), eski = blocks.filter(function (b) { return b.rl; }), id = Math.max(maxId(blocks), num(idBase)), adet = {}, x0 = 0, un = [], all;
+    eski.forEach(function (b) { x0 = Math.max(x0, num(b.x0)); });
+    var tut = sabitRolik(pp, P, blocks, done).map(cloneB), R = duranlar(pp, tut, done);
+    pp.rolik.forEach(function (t) { adet[t.id] = t.qty; });
+    tut.forEach(function (b) { adet[b.item] -= b.n; });
+    var ds = rolikDurak(pp, adet), y = yiginla(P, pp, kutu, x0 ? R.slice() : R, ds, adet, x0, done), y2;
+    function disari(d) { var v = 0; pp.rolik.forEach(function (t) { v += num(d[t.id]) * t.pv; }); return v; }
+    if (x0 && disari(y.dis) > 0) { y2 = yiginla(P, pp, kutu, R, ds, adet, 0, done); if (disari(y2.dis) < disari(y.dis) - 1) { y = y2; x0 = 0; } }   // boyuna kaydırılmış yükte yer yetmedi: kabin tarafındaki boşluk da kullanılır
+    var b = rolikBlokla(kutu, y.yeni, eski.filter(function (e) { return !tut.some(function (t) { return t.id === e.id; }); }), id, done, x0);
+    all = kutu.concat(tut, b.blocks);
+    stepSort(all, done);
+    pp.rolik.forEach(function (t) { if (y.dis[t.id] > 0) un.push({ item: t.id, qty: y.dis[t.id] }); });
+    return { blocks: all, unplaced: un, idMax: b.idMax };
+  }
+  // Boş dorseye kutular ve rolikler birlikte
+  function planRolikli(input, truck, rules, pp, opts) {
+    var P = rolikAyar(input), adet = {}, havuz = {}, pv = {}, en = null, tried = 0, flips = 0;
+    pp.rolik.forEach(function (t) { adet[t.id] = t.qty; pv[t.id] = t.pv; }); pp.items.forEach(function (it) { havuz[it.id] = it.qty; pv[it.id] = it.pv; });
+    function disHacim(l) { var v = 0; for (var k in l) v += l[k] * pv[k]; return v; }
+    // İki yanda direk payı bırakılarak da dizilir: palet yana dayanmazsa direk yanından zemine kadar iner. Boyu uzatmıyorsa o seçilir.
+    (pp.items.length && P.pay > 0 ? [P.pay, 0] : [0]).forEach(function (pay) {
+      var tr = cloneB(truck), m = input, Pd = P, son, uz = 0;
+      if (pay) { tr.W = truck.W - 2 * pay; m = { truck: cloneB(input.truck), stops: input.stops, items: input.items, rules: input.rules }; m.truck.W = tr.W; Pd = cloneB(P); Pd.W = tr.W; Pd.yL -= pay; Pd.yR -= pay; }
+      var a = asamali(m, pp, Pd, [], havuz, null, 0, [], 0, adet, function (pl) {
+        var r = kutuPlan(tr, rules, pp.items.filter(function (it) { return pl[it.id] > 0; }), opts);
+        tried += r.tried; flips = r.flips;
+        r.blocks.forEach(function (b, i) { b.id = 'b' + (i + 1); });
+        return r;
+      });
+      if (pay) a.blocks.forEach(function (b) { b.y = r2(b.y + pay); });
+      son = yigin(input, a.blocks, null, 0);
+      var left = cloneB(a.left);
+      son.unplaced.forEach(function (u) { left[u.item] = u.qty; });
+      son.blocks.forEach(function (b) { uz = Math.max(uz, b.x + b.dx); });
+      var s = { blocks: son.blocks, left: left, dis: disHacim(left), puan: uz + SIMPLE * a.blocks.length };
+      if (!en || (Math.abs(s.dis - en.dis) > 1 ? s.dis < en.dis : s.puan < en.puan - 5)) en = s;
+    });
+    return { blocks: en.blocks, left: en.left, tried: tried, flips: flips, st: null };
+  }
+
   /* ---------- yerinde kalan (kilitli) bloklar: etraflarındaki boş yere dizme ---------- */
   // Elle taşınan ya da sabitlenen bloklara dokunulmaz; geri kalan mal onların etrafındaki boş yere dizilir.
   function boxHit(a, b) {
@@ -554,35 +820,54 @@
   // Dorsenin boş hacminden kilitli blokları çıkarır; ayrık dikdörtgen boş yerler döner (z>0 olanların altında hep bir blok vardır: sup)
   function carve(L, W, H, locked) {
     var spaces = [{ x: 0, y: 0, z: 0, dx: L, dy: W, dz: H, sup: [] }];
-    locked.slice().sort(function (p, q) { return p.z - q.z; }).forEach(function (B) {
-      var out = [];
-      spaces.forEach(function (S) {
-        if (!boxHit(S, B)) { out.push(S); return; }
-        var sx1 = S.x + S.dx, sy1 = S.y + S.dy, sz1 = S.z + S.dz;
-        var x0 = Math.max(S.x, B.x), x1 = Math.min(sx1, B.x + B.dx), y0 = Math.max(S.y, B.y), y1 = Math.min(sy1, B.y + B.dy), z0 = Math.max(S.z, B.z), z1 = Math.min(sz1, B.z + B.dz);
-        var add = function (ax, bx, ay, by, az, bz, top) {
-          if (bx - ax < TOL || by - ay < TOL || bz - az < TOL) return;
-          var q = { x: ax, y: ay, z: az, dx: bx - ax, dy: by - ay, dz: bz - az, sup: null };
-          q.sup = top ? [B] : (az > TOL ? supUnder(S.sup, q) : []);
-          out.push(q);
-        };
-        add(S.x, x0, S.y, sy1, S.z, sz1);     // kabin tarafı
-        add(x1, sx1, S.y, sy1, S.z, sz1);     // kapı tarafı
-        add(x0, x1, S.y, y0, S.z, sz1);       // sol
-        add(x0, x1, y1, sy1, S.z, sz1);       // sağ
-        add(x0, x1, y0, y1, S.z, z0);         // altı
-        add(x0, x1, y0, y1, z1, sz1, true);   // üstü
-      });
-      spaces = out;
-    });
+    locked.slice().sort(function (p, q) { return p.z - q.z; }).forEach(function (B) { spaces = carveOne(spaces, B); });
     return mergeSpaces(spaces);
+  }
+  function carveOne(spaces, B) {
+    var out = [];
+    spaces.forEach(function (S) {
+      if (!boxHit(S, B)) { out.push(S); return; }
+      var sx1 = S.x + S.dx, sy1 = S.y + S.dy, sz1 = S.z + S.dz;
+      var x0 = Math.max(S.x, B.x), x1 = Math.min(sx1, B.x + B.dx), y0 = Math.max(S.y, B.y), y1 = Math.min(sy1, B.y + B.dy), z0 = Math.max(S.z, B.z), z1 = Math.min(sz1, B.z + B.dz);
+      var add = function (ax, bx, ay, by, az, bz, top) {
+        if (bx - ax < TOL || by - ay < TOL || bz - az < TOL) return;
+        var q = { x: ax, y: ay, z: az, dx: bx - ax, dy: by - ay, dz: bz - az, sup: null };
+        q.sup = top ? [B] : (az > TOL ? supUnder(S.sup, q) : []);
+        out.push(q);
+      };
+      add(S.x, x0, S.y, sy1, S.z, sz1);     // kabin tarafı
+      add(x1, sx1, S.y, sy1, S.z, sz1);     // kapı tarafı
+      add(x0, x1, S.y, y0, S.z, sz1);       // sol
+      add(x0, x1, y1, sy1, S.z, sz1);       // sağ
+      add(x0, x1, y0, y1, S.z, z0);         // altı
+      add(x0, x1, y0, y1, z1, sz1, true);   // üstü
+    });
+    return out;
+  }
+  // Kilitliler arasında demir varsa: demirden taşan paletin altı takoz yeridir, mal girmez. Demirin üstü boşsa ve yanında duvara kadar dar bir boşluk varsa üstüne konacak palet oraya taşabilir.
+  function carveDemir(L, W, H, blocks) {
+    var alt = [];
+    blocks.forEach(function (b) { if (b.z > TOL && !b.item.demir && b.supB.some(function (q) { return q.item.demir; })) alt.push({ x: b.x, y: b.y, z: 0, dx: b.dx, dy: b.dy, dz: b.z, item: b.item }); });
+    var spaces = carve(L, W, H, blocks.concat(alt)), genis = [];
+    blocks.forEach(function (B) {
+      var kenar = B.y + B.dy, bos = W - kenar;
+      if (!B.item.demir || B.item.ustYok || B.z > TOL || bos <= TOL || bos >= TASMA) return;
+      spaces.forEach(function (S) {
+        if (S.kenar !== undefined || S.sup.indexOf(B) < 0 || Math.abs(S.z - B.dz) > 0.05 || Math.abs(S.y + S.dy - kenar) > 0.05 || S.x < B.x - TOL || S.x + S.dx > B.x + B.dx + TOL) return;
+        var R = { x: S.x, y: kenar, z: 0, dx: S.dx, dy: bos, dz: H, item: B.item };
+        if (!blocks.some(function (b) { return boxHit(R, b); })) genis.push({ S: S, R: R, kenar: kenar });
+      });
+    });
+    genis.forEach(function (g) { spaces = carveOne(spaces.filter(function (s) { return s !== g.S; }), g.R); });
+    genis.forEach(function (g) { g.S.dy += g.R.dy; g.S.kenar = g.kenar; spaces.push(g.S); });
+    return spaces;
   }
   // Çıktı biçimindeki blokları motorun iç biçimine çevirir (her denemede yeniden: basınç payları denemeye özgüdür)
   function engineBlocks(locked, items) {
     var byId = {}, out = [], j;
     items.forEach(function (it) { byId[it.id] = it; });
     locked.slice().sort(function (p, q) { return (p.z - q.z) || (p.x - q.x) || (p.y - q.y); }).forEach(function (b, n) {
-      var it = byId[b.item] || { id: b.item, kind: 'diger', kg: 0, ustKg: 0, ustYok: true, zemin: true, kat: 0, yanMax: 0, order: 1e6, pv: 0, orients: [] };
+      var it = byId[b.item] || { id: b.item, kind: 'diger', kg: 0, ustKg: 0, ustYok: true, zemin: true, kat: 0, yanMax: 0, order: b.rk ? b.order : 1e6, pv: 0, orients: [] };   // rk: rolik yığınının yeri
       var blk = {
         seq: n, item: it, order: it.order, o: { dx: b.ox || b.ux, dy: b.oy || b.uy, dz: b.oz || b.uz, v: b.v || 'h' }, e: { dx: b.ux, dy: b.uy, dz: b.uz },
         nx: b.nx, ny: b.ny, nz: b.nz, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, cumKat: b.nz, supB: [], cap: Infinity, lk: 1, bid: b.id
@@ -660,6 +945,8 @@
     var pp = prep({ truck: tr, stops: model.stops, items: model.items }), pl = {}, pv = 0, k, q, rr, best = null, tried = 0;
     pp.items.forEach(function (it) { var n = Math.max(0, Math.floor(num(pool && pool[it.id]))); if (n > 0) { pl[it.id] = n; pv += n * it.pv; } });
     if (!(pv > 0)) return { blocks: [], left: {}, tried: 0 };
+    if (rolikVar(blocks)) blocks = kutular(blocks).concat(dilimle(rolikleri(blocks, done)));   // rolik yığını engel sayılır
+    if (blocks.some(function (b) { return b.yk; })) { done = cloneB(done || {}); blocks.forEach(function (b) { if (b.yk) done[b.id] = 1; }); }
     var ctx = { locked: blocks, pool: pl, done: done || null }, rnd = mulberry(20260711);
     function keep(r, tol) { r.tv = Math.max(1, Math.min(r.tv, 0.02 * pv)); tried++; if (!best || runBetter(r, best, tol)) best = r; }
     for (q = 0; q < STRATS.length; q++) keep(runOnce(truck, pp.items, STRATS[q], rules, null, ctx), 5);
@@ -702,7 +989,7 @@
   function splitBy(blocks, id, a, b, c) {
     var T = null, i;
     for (i = 0; i < blocks.length; i++) if (blocks[i].id === id) T = blocks[i];
-    if (!T) return { ok: false, why: 'yok' };
+    if (!T || T.rl) return { ok: false, why: T ? 'yigin' : 'yok' };
     a = Math.floor(a); b = Math.floor(b); c = Math.floor(c);
     if (!(a >= 1 && b >= 1 && c >= 1) || a > T.nx || b > T.ny || c > T.nz) return { ok: false, why: 'olcu' };
     if (a === T.nx && b === T.ny && c === T.nz) return { ok: false, why: 'hepsi' };
@@ -729,9 +1016,13 @@
   // Dönen: { ok, blocks, moved, pool, outN, left, leftN } ya da { ok:false, why }
   function displace(model, blocks, id, nx, ny, done) {
     var truck = model.truck, L = num(truck.L), W = num(truck.W), H = num(truck.H);
+    var rolik = blocks.filter(function (b) { return b.rl; }), tam = blocks;
+    blocks = kutular(blocks);
     var set = stackOf(id, blocks), base = null, im = itemMap(model), rules = { mix: true, heavy: !model.rules || model.rules.heavy !== false };
     blocks.forEach(function (b) { if (b.id === id) base = b; });
-    if (!base) return { ok: false, why: 'yok' };
+    if (!base) return { ok: false, why: rolik.some(function (b) { return b.id === id; }) ? 'yigin' : 'yok' };
+    var yk = rolikleri(rolik, done).filter(function (q) { return q.yk; });
+    if (yukluRolik(blocks.filter(function (b) { return set[b.id]; }), yk)) return { ok: false, why: 'rolik' };
     if (L - base.dx < -TOL || W - base.dy < -TOL) return { ok: false, why: 'sigmaz' };
     var x = Math.min(Math.max(0, nx), L - base.dx), y = Math.min(Math.max(0, ny), W - base.dy), ddx = x - base.x, ddy = y - base.y;
     var others = blocks.filter(function (b) { return !set[b.id]; }), fp = { x: x, y: y, dx: base.dx, dy: base.dy }, top = null;
@@ -743,25 +1034,27 @@
         m = moved[k];
         if (m.x < -TOL || m.y < -TOL || m.x + m.dx > L + TOL || m.y + m.dy > W + TOL) return { ok: false, why: 'disari' };
         if (m.z + m.dz > H + TOL) return { ok: false, why: 'tavan' };
+        if (yk.some(function (q) { return parcaRolik(m, q, -0.05); })) return { ok: false, why: 'rolik' };
         x0 = Math.min(x0, m.x); y0 = Math.min(y0, m.y); x1 = Math.max(x1, m.x + m.dx); y1 = Math.max(y1, m.y + m.dy);
       }
-      var P = { x: x0, y: y0, z: z0, dx: x1 - x0, dy: y1 - y0, dz: Math.max(1, H - z0) }, idc = { n: maxId(blocks) }, keep = [], pool = {}, outN = 0, hit = 0;
+      var P = { x: x0, y: y0, z: z0, dx: x1 - x0, dy: y1 - y0, dz: Math.max(1, H - z0) }, idc = { n: maxId(tam) }, keep = [], pool = {}, outN = 0, hit = 0, yuklu = [];
       others.forEach(function (T) {
         var r = cellRange(T, P);
         if (!r) { keep.push(cloneB(T)); return; }
         hit++;
         var gone = (r.i[1] - r.i[0] + 1) * (r.j[1] - r.j[0] + 1) * (r.k[1] - r.k[0] + 1);
         pool[T.item] = (pool[T.item] || 0) + gone; outN += gone;
-        giveIds(T, remainder(T, r.i[0], r.i[1], r.j[0], r.j[1], r.k[0], r.k[1]), idc).forEach(function (p) { keep.push(p); });
+        giveIds(T, remainder(T, r.i[0], r.i[1], r.j[0], r.j[1], r.k[0], r.k[1]), idc).forEach(function (p) { keep.push(p); if (done && done[T.id]) yuklu.push(p.id); });
       });
       if (!hit) return { ok: false, why: 'bos' };
       var mb = moved.filter(function (b) { return b.id === id; })[0];
       if (z0 > 0.05) {
-        var sp = supportOf(mb, keep), it = im[mb.item];
+        var sp = supportOf(mb, keep, im), it = im[mb.item];
         if (sp.ratio < 0.98) return { ok: false, why: 'destek' };
         if (it && restLimit(it, mb.z, sp.sup.map(function (s) { return { item: im[s.item] || { id: s.item, kind: 'koli', kg: 0 }, cumKat: s.nz, nz: s.nz }; }), rules) < 1) return { ok: false, why: 'kural' };
       }
-      return { ok: true, moved: moved, keep: keep, pool: pool, outN: outN, mb: mb };
+      if (yk.length && yukluRolik(others.filter(function (b) { return cellRange(b, P); }), yk)) return { ok: false, why: 'rolik' };
+      return { ok: true, moved: moved, keep: keep, pool: pool, outN: outN, mb: mb, yuklu: yuklu };
     }
     var levels = (top && top.z > 0.05) ? [top.z, 0] : [0], res = null, why = 'tavan', li;
     for (li = 0; li < levels.length; li++) { res = attempt(levels[li]); if (res.ok) break; if (res.why !== 'bos') why = res.why; }
@@ -769,16 +1062,30 @@
     // Kesilen malın üstünde duran ama ayak izinin dışına taşan mal havada kalmasın: o da çıkar, yeniden dizilir
     var r0 = {}, items = [], all0 = res.keep.concat(res.moved), here = {}, fell = false, k2;
     for (k2 in im) items.push(im[k2]);
-    blocks.forEach(function (b) { r0[b.id] = supportOf(b, blocks).ratio; });
+    blocks.forEach(function (b) { r0[b.id] = supportOf(b, blocks, im).ratio; });
     var locked = settle(all0, items, rules, r0);
     locked.forEach(function (b) { here[b.id] = 1; });
+    if (yk.length && yukluRolik(all0.filter(function (b) { return !here[b.id]; }), yk)) return { ok: false, why: 'rolik' };
     all0.forEach(function (b) { if (!here[b.id]) { if (set[b.id]) fell = true; res.pool[b.item] = (res.pool[b.item] || 0) + b.n; res.outN += b.n; } });
     if (fell) return { ok: false, why: 'destek' };
-    var f = fill(model, locked, res.pool, done), left = 0;
+    res.yuklu.forEach(function (i) { if (here[i]) done[i] = 1; });   // yüklenmiş malın yerinde kalan parçaları da yüklüdür
+    var f = rolik.length ? rolikliDoldur(model, prep(model), locked, tam, res.pool, done, 0) : fill(model, locked, res.pool, done), left = 0;
     for (k2 in f.left) left += f.left[k2];
-    var all = locked.concat(f.blocks);
+    var all = locked.concat(f.blocks, rolik.map(cloneB));
     stepSort(all, done);
     return { ok: true, blocks: all, moved: res.mb, pool: res.pool, outN: res.outN, left: f.left, leftN: left };
+  }
+
+  // Yüklenmiş bir rolik bu kutulardan birine dayanıyor mu (öyleyse kutu yerinden oynamaz)
+  function yukluRolik(kutu, yk) { return yk.some(function (q) { return kutu.some(function (b) { return parcaRolik(b, q, 0.1); }); }); }
+  // Dökme rolik varken boş yere dizme: kutular duraklara göre, yığınlara yer bırakarak dizilir. tam: rolik blokları da içinde olan yerleşim
+  function rolikliDoldur(model, pp, locked, tam, pool, done, idBase) {
+    var P = rolikAyar(model), kopya = cloneB(done || {}), adet = {}, x0 = 0, rb = tam.filter(function (b) { return b.rl; });
+    var tut = sabitRolik(pp, P, locked.concat(rb), kopya), R = duranlar(pp, tut, kopya);
+    rb.forEach(function (b) { x0 = Math.max(x0, num(b.x0)); });
+    pp.rolik.forEach(function (t) { adet[t.id] = t.qty; });
+    tut.forEach(function (b) { adet[b.item] -= b.n; });
+    return asamali(model, pp, P, locked, pool, done, Math.max(num(idBase), maxId(tam)), R, x0, adet, null);
   }
 
   /* ---------- listeyle eşleme: dizili plan, mal listesiyle birebir aynı kalsın ---------- */
@@ -806,9 +1113,7 @@
         var e = eb[n], it = e.item, own = (it.ustKg > 0 && it.kg > 0) ? Math.floor(it.ustKg / it.kg + 1e-9) + 1 : 1e9;
         if (e.nz > own || e.over || restLimit(it, e.z, e.supB, rules) < e.nz) kick = e;
         else if (e.z > 0.05) {
-          var a = 0;
-          for (var q = 0; q < e.supB.length; q++) a += overlapXY(e, e.supB[q]);
-          if (a / (e.dx * e.dy) < Math.min(0.98, r0[e.bid] === undefined ? 1 : r0[e.bid]) - 0.001) kick = e;
+          if (tabanOran(e, e.supB, function (b) { return b.item.demir; }) < Math.min(0.98, r0[e.bid] === undefined ? 1 : r0[e.bid]) - 0.001) kick = e;
         }
       }
       if (!kick) return cur;
@@ -859,12 +1164,13 @@
   // Dönen: { blocks, unplaced:[{item,qty}], bad, moved: yerinden çıkıp yeniden dizilen adet, added: yeni dizilen adet, fresh: { yeni blok kimliği: 1 } }
   function sync(model, blocks, done, idBase) {
     done = done || {};
-    var truck = model.truck, pp = prep(model), im = {}, raws = {}, i, k;
+    var truck = model.truck, pp = prep(model), im = {}, raws = {}, i, k, tam = blocks, yigili = pp.rolik.length > 0 || rolikVar(blocks);
+    if (yigili) blocks = kutular(blocks);
     var rules = { mix: true, heavy: !model.rules || model.rules.heavy !== false };
     pp.items.forEach(function (it) { im[it.id] = it; });
     (model.items || []).forEach(function (r) { raws[r.id] = r; });
     var r0 = {}, was = {}, cur = [];
-    blocks.forEach(function (b) { r0[b.id] = supportOf(b, blocks).ratio; if (im[b.item]) was[b.item] = (was[b.item] || 0) + b.n; });
+    blocks.forEach(function (b) { r0[b.id] = supportOf(b, blocks, im).ratio; if (im[b.item]) was[b.item] = (was[b.item] || 0) + b.n; });
     blocks.forEach(function (b) {
       if (!im[b.item] || !fitsItem(b, raws[b.item], im[b.item], truck)) return;
       var c = cloneB(b);
@@ -873,7 +1179,7 @@
     });
     cur = settle(cur, pp.items, rules, r0);
     // Azalan adet: önce yüklenmemiş, üstünde mal olmayan ve en son sıradaki bloktan eksilt
-    var idc = { n: Math.max(maxId(blocks), num(idBase)) };
+    var idc = { n: Math.max(maxId(tam), num(idBase)) };
     pp.items.forEach(function (it) {
       var own = cur.filter(function (b) { return b.item === it.id; }), s = -it.qty;
       own.forEach(function (b) { s += b.n; });
@@ -892,11 +1198,14 @@
     var pool = {}, stay = {}, left = {}, moved = 0, added = 0, need = 0;
     cur.forEach(function (b) { stay[b.item] = (stay[b.item] || 0) + b.n; });
     pp.items.forEach(function (it) { var n = it.qty - (stay[it.id] || 0); if (n > 0) { pool[it.id] = n; need += n; } });
+    if (yigili) sabitRolik(pp, rolikAyar(model), cur.concat(tam.filter(function (b) { return b.rl; })), done);   // altındaki kutu yerinden çıkan yüklü rolik de yeniden dizilir
     // yerinden çıkan bloğun "yüklendi" işareti de düşer (yeni bloklar gelmeden önce)
-    for (k in done) { for (i = 0; i < cur.length; i++) if (cur[i].id === k) break; if (i === cur.length) delete done[k]; }
+    var durur = {};
+    cur.forEach(function (b) { durur[b.id] = 1; }); tam.forEach(function (b) { if (b.rl) durur[b.id] = 1; });
+    for (k in done) if (!durur[k]) delete done[k];
     var fresh = {};
     if (need) {
-      var f = fill(model, cur, pool, done, idc.n);
+      var f = yigili ? rolikliDoldur(model, pp, cur, tam, pool, done, idc.n) : fill(model, cur, pool, done, idc.n);
       idc.n += f.blocks.length;
       left = f.left;
       f.blocks.forEach(function (b) { fresh[b.id] = 1; });
@@ -908,10 +1217,18 @@
       var back = Math.max(0, Math.min(it.qty, was[it.id] || 0) - (stay[it.id] || 0)), put = (per[it.id] || 0) - (stay[it.id] || 0);
       moved += Math.min(back, put); added += Math.max(0, put - back);
     });
+    if (yigili) {   // rolikler yeni kutu düzeninin üstüne baştan yığılır
+      var eskiN = {}, y = yigin(model, cur.concat(tam.filter(function (b) { return b.rl; })), done, idc.n);
+      tam.forEach(function (b) { if (b.rl) eskiN[b.item] = (eskiN[b.item] || 0) + b.n; });
+      cur = y.blocks; idc.n = y.idMax;
+      y.unplaced.forEach(function (u) { left[u.item] = u.qty; });
+      pp.rolik.forEach(function (t) { added += Math.max(0, t.qty - (left[t.id] || 0) - (eskiN[t.id] || 0)); });
+      cur.forEach(function (b) { if (b.rl && !done[b.id]) fresh[b.id] = 1; });
+    }
     for (k in fresh) { for (i = 0; i < cur.length; i++) if (cur[i].id === k) break; if (i === cur.length) delete fresh[k]; }
     stepSort(cur, done);
     var un = [];
-    pp.items.forEach(function (it) { if (left[it.id] > 0) un.push({ item: it.id, qty: left[it.id] }); });
+    (model.items || []).forEach(function (r) { if (left[r.id] > 0) un.push({ item: r.id, qty: left[r.id] }); });
     return { blocks: cur, unplaced: un, bad: pp.bad, moved: moved, added: added, fresh: fresh, idMax: idc.n };
   }
 
@@ -922,7 +1239,13 @@
     if (!blocks.length) return { ok: false, why: 'yok' };
     dx = Math.floor(Math.max(-x0, Math.min(L - x1, dx)) * 10) / 10;
     if (Math.abs(dx) < 0.5) return { ok: false, why: 'yer' };
-    return { ok: true, dx: dx, blocks: blocks.map(function (b) { var c = cloneB(b); c.x = r2(b.x + dx); return c; }) };
+    return { ok: true, dx: dx, blocks: blocks.map(function (b) { var c = cloneB(b); c.x = r2(b.x + dx); if (b.rl) { c.x0 = r2(Math.max(0, num(b.x0) + dx)); if (!c.x0) delete c.x0; } return c; }) };
+  }
+
+  function rolikOrta(b) {   // rolik bloğunun ağırlık merkezi
+    var y = 0, z = 0, n = b.rl.length / 2;
+    for (var i = 0; i < b.rl.length; i += 2) { y += b.rl[i]; z += b.rl[i + 1]; }
+    return { x: b.x + b.dx / 2, y: b.y + y / n, z: b.z + z / n };
   }
 
   /* ---------- sağ-sol denge ---------- */
@@ -967,11 +1290,12 @@
   }
   // Uyarıdaki "Ortala": boyuna ayrı bölümleri yan boşlukları kadar enine kaydırıp ağırlığı ortaya getirir. Bölüm içindeki dizilim değişmez.
   function center(model, blocks) {
-    var W = num(model.truck.W), im = itemMap(model), out = blocks.map(cloneB), segs = segsOf(out), tot = 0, sum = 0, side = !!model.truck.side;
+    var W = num(model.truck.W), im = itemMap(model), out = kutular(blocks).map(cloneB), rolik = blocks.filter(function (b) { return b.rl; }).map(cloneB), segs = segsOf(out), tot = 0, sum = 0, side = !!model.truck.side;
     segs.forEach(function (s) {
       s.y0 = Infinity; s.y1 = 0;
       s.list.forEach(function (b) { var w = b.n * ((im[b.item] || {}).kg || 0); s.w += w; tot += w; sum += w * (b.y + b.dy / 2 - W / 2); s.y0 = Math.min(s.y0, b.y); s.y1 = Math.max(s.y1, b.y + b.dy); });
     });
+    prep(model).rolik.forEach(function (t) { rolik.forEach(function (b) { if (b.item === t.id) { tot += b.n * t.kg; sum += b.n * t.kg * (rolikOrta(b).y - W / 2); } }); });   // yığın yerinde kalır, ağırlığı sayılır
     if (!(tot > 0)) return { ok: false, why: 'kg' };
     var from = sum / tot, v0 = side ? 0 : shutCount(out);
     segs.sort(function (a, b) { return b.w - a.w; }).forEach(function (s) {
@@ -983,25 +1307,33 @@
       sum += dy * s.w;
     });
     if (Math.abs(from) - Math.abs(sum / tot) < 1) return { ok: false, why: 'yer' };
-    return { ok: true, blocks: out, from: from, to: sum / tot };
+    return { ok: true, blocks: out.concat(rolik), from: from, to: sum / tot };
   }
 
   /* ---------- ana giriş ---------- */
   // input: { truck:{L,W,H}, stops:[{id}], items:[...], rules:{mix,heavy} }
   function plan(input, opts) {
     opts = opts || {};
-    var t0 = nowMs(), budget = opts.budget === undefined ? 400 : opts.budget;
+    var t0 = nowMs();
     var truck = { L: Math.max(10, num(input.truck && input.truck.L, 1360)), W: Math.max(10, num(input.truck && input.truck.W, 240)), H: Math.max(10, num(input.truck && input.truck.H, 285)), tol: Math.max(0, num(input.truck && input.truck.tol)) };
     var rules = { mix: !input.rules || input.rules.mix !== false, heavy: !input.rules || input.rules.heavy !== false, side: !!(input.truck && input.truck.side) };
-    var pp = prep(input);
-    var tried = 0, i, r, k;
+    var pp = prep(input), s = pp.rolik.length ? planRolikli(input, truck, rules, pp, opts) : kutuPlan(truck, rules, pp.items, opts), unplaced = [];
+    stepSort(s.blocks);
+    s.blocks.forEach(function (b, i) { b.id = 'b' + (i + 1); });
+    (input.items || []).forEach(function (it) { if (s.left[it.id] > 0) unplaced.push({ item: it.id, qty: s.left[it.id] }); });
+    return { blocks: s.blocks, unplaced: unplaced, bad: pp.bad, meta: { tried: s.tried, ms: Math.round(nowMs() - t0), strategy: s.st, flips: s.flips } };
+  }
+  // Kutuları (rolik dışındaki malları) boş dorseye dizer. Dönen: { blocks, left: { mal: sığmayan }, tried, st, flips }
+  function kutuPlan(truck, rules, mallar, opts) {
+    var budget = opts.budget === undefined ? 400 : opts.budget;
+    var tried = 0, r, k;
     var list = opts.strategies || STRATS;
-    var extra = opts.random !== undefined ? opts.random : (pp.items.length <= 40 ? 120 : pp.items.length <= 120 ? 40 : 0);
+    var extra = opts.random !== undefined ? opts.random : (mallar.length <= 40 ? 120 : mallar.length <= 120 ? 40 : 0);
     // Bir yer ayırma düzeniyle (yoksa null) tüm stratejileri dener, en iyisini döndürür.
     function search(reserve, nRandom, ms) {
       var ts = nowMs(), bestR = null, q, rr;
       for (q = 0; q < list.length; q++) {
-        rr = runOnce(truck, pp.items, list[q], rules, reserve);
+        rr = runOnce(truck, mallar, list[q], rules, reserve);
         tried++;
         if (!bestR || runBetter(rr, bestR, 5)) bestR = rr;
         if (nowMs() - ts > ms) break;
@@ -1010,7 +1342,7 @@
       var rnd = mulberry(20260711);
       for (q = 0; q < nRandom && bestR.blocks.length > 1; q++) {
         var bs = STRATS[q % STRATS.length];
-        rr = runOnce(truck, pp.items, { intra: bs.intra, inter: bs.inter, partial: bs.partial, rnd: rnd }, rules, reserve);
+        rr = runOnce(truck, mallar, { intra: bs.intra, inter: bs.inter, partial: bs.partial, rnd: rnd }, rules, reserve);
         tried++;
         if (runBetter(rr, bestR, 10)) bestR = rr;
         if (nowMs() - ts > Math.max(ms, 900)) break;
@@ -1022,7 +1354,7 @@
        Böylece örneğin 1 koli fazlası yüzünden koca bir palet dışarıda kalmaz; en az hacim dışarıda kalan plan seçilir. */
     if (best.leftN > 0 && opts.reserve !== false) {
       var ords = [];
-      pp.items.forEach(function (it) { if (ords.indexOf(it.order) < 0) ords.push(it.order); });
+      mallar.forEach(function (it) { if (ords.indexOf(it.order) < 0) ords.push(it.order); });
       ords.sort(function (a, b) { return b - a; });
       if (ords.length > 1) {
         var needs = {}, seenMap = {};
@@ -1035,7 +1367,7 @@
           return isFinite(len) ? len : truck.L;
         };
         ords.forEach(function (o) {
-          var g = pp.items.filter(function (it) { return it.order === o; }), hard = g.filter(function (it) { return rankOf(it) <= 1; });
+          var g = mallar.filter(function (it) { return it.order === o; }), hard = g.filter(function (it) { return rankOf(it) <= 1; });
           needs[o] = { all: need(g), hard: hard.length ? need(hard) : 0 };
         });
         ['all', 'hard'].forEach(function (key) {
@@ -1056,7 +1388,7 @@
       }
     }
     var flips = opts.balance === false ? 0 : balance(truck, best.blocks, rules);
-    var blocks = best.blocks.map(function (b, i) {
+    var left = {}, blocks = best.blocks.map(function (b, i) {
       var ob = {
         id: 'b' + (i + 1), item: b.item.id, order: b.order,
         x: r2(b.x), y: r2(b.y), z: r2(b.z), dx: r2(b.dx), dy: r2(b.dy), dz: r2(b.dz),
@@ -1067,16 +1399,13 @@
       if (b.e.dx < b.o.dx - 1e-6 || b.e.dy < b.o.dy - 1e-6 || b.e.dz < b.o.dz - 1e-6) { ob.sq = 1; ob.ox = r2(b.o.dx); ob.oy = r2(b.o.dy); ob.oz = r2(b.o.dz); }
       return ob;
     });
-    stepSort(blocks);
-    blocks.forEach(function (b, i) { b.id = 'b' + (i + 1); });
-    var unplaced = [];
-    best.items.forEach(function (it) { if (it.left > 0) unplaced.push({ item: it.id, qty: it.left }); });
-    return { blocks: blocks, unplaced: unplaced, bad: pp.bad, meta: { tried: tried, ms: Math.round(nowMs() - t0), strategy: best.st, flips: flips } };
+    best.items.forEach(function (it) { if (it.left > 0) left[it.id] = it.left; });
+    return { blocks: blocks, left: left, tried: tried, st: best.st, flips: flips };
   }
 
   function r2(v) { return Math.round(v * 100) / 100; }
   function r4(v) { return Math.round(v * 10000) / 10000; }
-  function uvol(b) { return (b.ox || b.ux) * (b.oy || b.uy) * (b.oz || b.uz); }
+  function uvol(b) { return b.rl ? b.ux * b.uy * b.uy * Math.PI / 4 : (b.ox || b.ux) * (b.oy || b.uy) * (b.oz || b.uz); }
 
   /* ---------- geometri yardımcıları (elle düzenleme ve denetim) ---------- */
   function hit3(a, b) {
@@ -1092,7 +1421,7 @@
       var cur = queue.pop();
       for (i = 0; i < blocks.length; i++) {
         var b = blocks[i];
-        if (!set[b.id] && restsOn(b, cur)) { set[b.id] = 1; queue.push(b); }
+        if (!b.rl && !cur.rl && !set[b.id] && restsOn(b, cur)) { set[b.id] = 1; queue.push(b); }
       }
     }
     return set;
@@ -1102,15 +1431,35 @@
     for (var i = 0; i < others.length; i++) if (overlapXY(r, others[i])) z = Math.max(z, others[i].z + others[i].dz);
     return z;
   }
-  function supportOf(b, others) {
-    if (b.z < 0.05) return { ratio: 1, sup: [] };
-    var a = 0, sup = [];
-    for (var i = 0; i < others.length; i++) {
-      var o = others[i];
-      if (o.id === b.id) continue;
-      if (Math.abs(o.z + o.dz - b.z) < 0.05) { var ov = overlapXY(b, o); if (ov > 0) { a += ov; sup.push(o); } }
+  // Bloğun altının ne kadarı dolu (0-1). Demirin üstündeki parçanın en az yarısı demire basıyorsa taşan kenarını takoz taşır: o parçanın altı dolu sayılır.
+  function tabanOran(b, sup, demirMi) {
+    var a = 0, tam = b.dx * b.dy, i, j, k;
+    for (i = 0; i < sup.length; i++) a += overlapXY(b, sup[i]);
+    if (a >= 0.98 * tam || !demirMi || !sup.some(demirMi)) return a / tam;
+    var w = b.dx / b.nx, d = b.dy / b.ny;
+    for (a = 0, i = 0; i < b.nx; i++) for (j = 0; j < b.ny; j++) {
+      var c = { x: b.x + i * w, y: b.y + j * d, dx: w, dy: d }, t = 0, dm = 0;
+      for (k = 0; k < sup.length; k++) { var o = overlapXY(c, sup[k]); t += o; if (demirMi(sup[k])) dm += o; }
+      a += dm >= 0.5 * w * d - 0.01 ? w * d : t;
     }
-    return { ratio: a / (b.dx * b.dy), sup: sup };
+    return a / tam;
+  }
+  // im (isteğe bağlı): mal bilgisi; verilirse demirin üstündeki taşma takozla desteklenmiş sayılır. Rolik bloğunda sup: dayandığı bloklar.
+  function supportOf(b, others, im) {
+    var sup = [], i, o;
+    if (b.rl) {
+      var A = rolikleri([b]);
+      for (i = 0; i < others.length; i++) {
+        o = others[i];
+        if (o.id === b.id) continue;
+        if (o.rl ? rolikleri([o]).some(function (p) { return A.some(function (q) { var dy = q.y - p.y, dz = q.z - p.z, s = q.r + p.r + I.DEG; return dz > 0.5 && dy * dy + dz * dz < s * s && Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0) > 0.5; }); })
+          : A.some(function (q) { return q.z > o.z + o.dz && parcaRolik(o, q, I.DEG); })) sup.push(o);
+      }
+      return { ratio: 1, sup: sup };
+    }
+    if (b.z < 0.05) return { ratio: 1, sup: [] };
+    for (i = 0; i < others.length; i++) { o = others[i]; if (o.id !== b.id && !o.rl && Math.abs(o.z + o.dz - b.z) < 0.05 && overlapXY(b, o) > 0) sup.push(o); }
+    return { ratio: tabanOran(b, sup, im ? function (q) { var it = im[q.item]; return !!it && (it.demir || it.kind === 'demir'); } : null), sup: sup };
   }
 
   function itemMap(model) {
@@ -1124,9 +1473,13 @@
     opts = opts || {};
     var truck = model.truck, im = itemMap(model);
     var rules = { mix: true, heavy: !model.rules || model.rules.heavy !== false };
+    // Yüklenmemiş rolikler yolu kapatmaz: kutu yerine oturunca yığın yeniden hesaplanır (yigin). Yüklenmiş rolik ve onu taşıyan kutu oynamaz.
+    var rolik = blocks.filter(function (b) { return b.rl; }), yk = rolikleri(rolik, opts.done).filter(function (q) { return q.yk; });
+    if (rolik.length) blocks = kutular(blocks);
     var set = stackOf(id, blocks), base = null, i;
     for (i = 0; i < blocks.length; i++) if (blocks[i].id === id) base = blocks[i];
-    if (!base) return { ok: false, why: 'yok' };
+    if (!base) return { ok: false, why: rolik.some(function (b) { return b.id === id; }) ? 'yigin' : 'yok' };
+    if (yk.length && yukluRolik(blocks.filter(function (b) { return set[b.id]; }), yk)) return { ok: false, why: 'rolik' };
     var others = blocks.filter(function (b) { return !set[b.id]; });
     var x = Math.min(Math.max(0, nx), truck.L - base.dx), y = Math.min(Math.max(0, ny), truck.W - base.dy);
     if (truck.L - base.dx < -TOL || truck.W - base.dy < -TOL) return { ok: false, why: 'sigmaz' };
@@ -1146,8 +1499,9 @@
       if (m.x < -TOL || m.y < -TOL || m.x + m.dx > truck.L + TOL || m.y + m.dy > truck.W + TOL) return { ok: false, why: 'disari' };
       if (m.z + m.dz > truck.H + TOL) return { ok: false, why: 'tavan' };
       for (var j = 0; j < others.length; j++) if (hit3(m, others[j])) return { ok: false, why: 'carpisma' };
+      for (j = 0; j < yk.length; j++) if (parcaRolik(m, yk[j], -0.05)) return { ok: false, why: 'carpisma' };
     }
-    var sp = supportOf(nb, others);
+    var sp = supportOf(nb, others, im);
     if (sp.ratio < (opts.minSupport || 0.98)) return { ok: false, why: 'destek', ratio: sp.ratio };
     // Üstündeki yığın da birlikte gider. İki malın arasına köprü kurmuş bir blok, altındakilerden biri kalıp öbürü gidince havada kalabilir.
     var nowAll = others.concat(moved);
@@ -1156,7 +1510,7 @@
       if (mv.id === id) continue;
       var was = null;
       for (var wj = 0; wj < blocks.length; wj++) if (blocks[wj].id === mv.id) was = blocks[wj];
-      var r0 = was ? supportOf(was, blocks).ratio : 1, r1 = supportOf(mv, nowAll).ratio;
+      var r0 = was ? supportOf(was, blocks, im).ratio : 1, r1 = supportOf(mv, nowAll, im).ratio;
       if (r1 < Math.min(opts.minSupport || 0.98, r0) - 0.001) return { ok: false, why: 'destek', ratio: r1 };
     }
     // Kurallar taşınan yığının tamamı için, alttaki bütün katlarla birlikte aranır
@@ -1166,17 +1520,17 @@
       for (i = 0; i < eb.length; i++) if (set[eb[i].bid] && im[eb[i].item.id] && eb[i].supB.length && restLimit(eb[i].item, eb[i].z, eb[i].supB, rules) < eb[i].nz) return { ok: false, why: 'kural' };
     }
     // Adım numaraları yeniden verilir; gerçek planın blokları bozulmasın (önizleme/iptal edilen hamle) diye diğerleri kopyalanır.
-    var out = others.map(cloneB).concat(moved);
+    var out = others.map(cloneB).concat(moved, rolik.map(cloneB));
     stepSort(out);
     return { ok: true, blocks: out, moved: nb };
   }
 
   // Bir yöne doğru, bir şeye değene kadar kaydırır. dir: [-1,0] kabine, [1,0] kapıya, [0,-1] sola, [0,1] sağa
-  function slide(model, blocks, id, dir, maxDist) {
+  function slide(model, blocks, id, dir, maxDist, done) {
     var truck = model.truck, set = stackOf(id, blocks), base = null, i, j;
     for (i = 0; i < blocks.length; i++) if (blocks[i].id === id) base = blocks[i];
-    if (!base) return { ok: false, why: 'yok' };
-    var others = blocks.filter(function (b) { return !set[b.id]; });
+    if (!base || base.rl) return { ok: false, why: base ? 'yigin' : 'yok' };
+    var others = blocks.filter(function (b) { return !set[b.id] && !b.rl; });
     var moved = blocks.filter(function (b) { return set[b.id]; });
     var dist = Infinity;
     for (i = 0; i < moved.length; i++) {
@@ -1200,7 +1554,7 @@
     if (maxDist !== undefined) dist = Math.min(dist, maxDist);
     if (!(dist > 0.05)) return { ok: false, why: 'yasli' };
     // tam mesafe geçerli değilse (destek biterse) geçerli en uzak noktayı ara
-    var tryAt = function (d) { return moveTo(model, blocks, id, base.x + dir[0] * d, base.y + dir[1] * d); };
+    var tryAt = function (d) { return moveTo(model, blocks, id, base.x + dir[0] * d, base.y + dir[1] * d, { done: done }); };
     var r = tryAt(dist);
     if (r.ok && Math.abs(r.moved.z - base.z) < 0.05) return r;
     var lo = 0, hi = dist, bestR = null;
@@ -1214,12 +1568,12 @@
   }
 
   // Bloğu yerinde 90° çevirir (üstünde mal yoksa).
-  function rotate(model, blocks, id) {
+  function rotate(model, blocks, id, done) {
     var set = stackOf(id, blocks), n = 0, k;
     for (k in set) n++;
     if (n > 1) return { ok: false, why: 'ustu-dolu' };
     var nbks = blocks.map(function (b) {
-      if (b.id !== id) return b;
+      if (b.id !== id || b.rl) return b;
       var c = {}; for (var q in b) c[q] = b[q];
       c.dx = b.dy; c.dy = b.dx; c.nx = b.ny; c.ny = b.nx; c.ux = b.uy; c.uy = b.ux;
       if (b.sq) { c.ox = b.oy; c.oy = b.ox; }
@@ -1227,7 +1581,7 @@
     });
     var base = null;
     nbks.forEach(function (b) { if (b.id === id) base = b; });
-    return moveTo(model, nbks, id, base.x, base.y);
+    return moveTo(model, nbks, id, base.x, base.y, { done: done });
   }
 
   // Bloktan bir dilim ayırır: 'x' kapı tarafındaki son sıra, 'y' sağdaki dizi, 'z' üst kat. Ayrılan parça ayrı bloktur.
@@ -1237,7 +1591,7 @@
       if (blocks[i].id === id) b = blocks[i];
       var k = parseInt(String(blocks[i].id).replace(/\D/g, ''), 10); if (k > mx) mx = k;
     }
-    if (!b) return { ok: false, why: 'yok' };
+    if (!b || b.rl) return { ok: false, why: b ? 'yigin' : 'yok' };
     var n = axis === 'x' ? b.nx : axis === 'y' ? b.ny : b.nz;
     if (n < 2) return { ok: false, why: 'tek' };
     var a = {}, c = {}, q;
@@ -1265,6 +1619,49 @@
     return best;
   }
 
+  // Dökme rolikte aynı bilgi: bir boyda (roliğin boyu kadar yerde) kaç tane sığar, dorseye kaç boy girer
+  function rolikSay(raw, truck) {
+    var pp = prep({ truck: truck, stops: [{ id: raw.stop }], items: [raw] }), t = pp.rolik[0], P = rolikAyar({ truck: truck });
+    if (!t || !t.girer || t.B > P.L + TOL || t.D > P.yR - P.yL + TOL || t.D > P.zMax + TOL) return null;
+    var en = P.yR - P.yL, n = Math.floor(en / t.D + 1e-9), kat = 1 + Math.floor((P.zMax - t.D) / (t.D * 0.8660254) + 1e-9), tah = kat * n - (en - n * t.D < t.D / 2 ? Math.floor(kat / 2) : 0);
+    if (t.kat > 0) tah = Math.min(tah, t.kat * n);
+    if (tah <= 1500) tah = I.yigin({ L: t.B, x0: 0, zMax: P.zMax, yL: P.yL, yR: P.yR, order: 1, side: true, kutu: [], rolik: [], tur: [{ id: 'x', D: t.D, B: t.B, kg: 0, adet: 3000, zemin: false, ustYok: t.ustYok, kat: t.kat }] }).R.length;
+    return { per: tah, boy: t.B, sira: Math.floor((P.L + TOL) / t.B) };
+  }
+
+  /* ---------- yük sabitleme: direk, gırgır, ştanga, takoz ---------- */
+  // Yerleşimden her seferinde yeniden hesaplanır, kayda yazılmaz. Dönen: istif.js sabitle sonucu + dorsenin baba, çadır demiri ve kapak yerleri (blokların köşesine göre).
+  function sabitle(model, blocks) {
+    var t = model.truck || {}, im = itemMap(model), P = rolikAyar(model), L0 = num(t.L0) || P.L, H0 = num(t.H0) || P.H, tente = !!t.tente, i;
+    var kapak = tente ? Math.min(Math.max(0, num(t.kapak)), H0 * 0.8) : 0, nb = Math.max(1, Math.min(20, num(t.baba) > 0 ? Math.round(L0 / num(t.baba)) : 1)), nc = Math.min(12, Math.round(Math.max(0, num(t.cadir)))), baba = [], cadir = [];
+    if (tente) {
+      for (i = 0; i <= nb; i++) baba.push(r2(L0 * i / nb - num(t.offX)));
+      for (i = 1; i <= nc; i++) cadir.push(Math.round((kapak + (H0 - kapak) * i / (nc + 1)) * 10) / 10);
+    }
+    var s = I.sabitle({ L: P.L, W: P.W, H: H0, tente: tente, kapak: kapak, baba: baba, cadir: cadir, direk: tente ? num(t.direk) : 0, destek: num(t.destek) === 1 ? 1 : 2, yL: P.yL, yR: P.yR },
+      kutular(blocks).map(function (b) { var it = im[b.item] || {}; return { x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, step: b.step, item: b.item, demir: !!it.demir, cik: num(it.cik) }; }), rolikleri(blocks));
+    s.baba = baba; s.cadir = cadir; s.kapak = kapak; s.tente = tente;
+    return s;
+  }
+
+  // Dökme rolikli yükte indirme sırası: sonra inecek mal, önce ineceğin üstünde ya da çıkacağı her yönde mi? Parça parça (her rolik, her kutu bloğu) bakılır.
+  function yolKapali(blocks, side) {
+    var P = [], out = [], gor = {};
+    function ekle(b, p) { p.b = b; P.push(p); }
+    blocks.forEach(function (b) { if (b.rl) rolikleri([b]).forEach(function (q) { ekle(b, I.parca(q)); }); else ekle(b, I.kutuParca(b)); });
+    P.forEach(function (p) {
+      if (gor[p.b.id]) return;
+      var f = 0, ust = null, arka = null, e, i;
+      for (i = 0; i < P.length && !ust; i++) {
+        if (P[i].b.order <= p.b.order) continue;
+        f |= e = I.engel(p, P[i]);
+        if (e === 8) ust = P[i]; else if (e === 4) arka = P[i];
+      }
+      if (I.cikamaz(f, side)) { gor[p.b.id] = 1; out.push({ a: p.b.id, b: (ust || arka).b.id }); }
+    });
+    return out;
+  }
+
   /* ---------- denetim ve özet ---------- */
   function analyze(model, blocks, unplaced) {
     var truck = model.truck, L = num(truck.L), W = num(truck.W), H = num(truck.H);
@@ -1272,12 +1669,12 @@
     stops.forEach(function (s, k) { ordOf[s.id] = k + 1; });
     var raw = {};
     (model.items || []).forEach(function (it) { raw[it.id] = it; });
-    var n = 0, vol = 0, kg = 0, used = 0, mx = 0, my = 0, mz = 0, per = {};
+    var n = 0, vol = 0, kg = 0, used = 0, mx = 0, my = 0, mz = 0, per = {}, yigili = rolikVar(blocks), R = null;
     blocks.forEach(function (b) {
-      var it = raw[b.item] || {}, w = b.n * Math.max(0, num(it.kg));
+      var it = raw[b.item] || {}, w = b.n * Math.max(0, num(it.kg)), c = b.rl ? rolikOrta(b) : null;
       b.order = ordOf[it.stop] || b.order;
       n += b.n; vol += b.n * uvol(b); kg += w; used = Math.max(used, b.x + b.dx);
-      mx += w * (b.x + b.dx / 2); my += w * (b.y + b.dy / 2); mz += w * (b.z + b.dz / 2);
+      mx += w * (b.x + b.dx / 2); my += w * (c ? c.y : b.y + b.dy / 2); mz += w * (c ? c.z : b.z + b.dz / 2);
       var p = per[b.order] || (per[b.order] = { order: b.order, n: 0, vol: 0, kg: 0, x0: Infinity, x1: 0, blocks: 0 });
       p.n += b.n; p.vol += b.n * uvol(b); p.kg += w; p.x0 = Math.min(p.x0, b.x); p.x1 = Math.max(p.x1, b.x + b.dx); p.blocks++;
     });
@@ -1302,7 +1699,8 @@
     }
     // indirme sırası ihlali: erken inen malın üstü, ya da ulaşılacağı her yön (arka; yanlar açıksa sol ve sağ) geç inen malla kapalı
     var side = !!truck.side;
-    for (i = 0; i < blocks.length; i++) {
+    if (yigili) { R = rolikleri(blocks); if (stops.length > 1) out.viol = yolKapali(blocks, side); }
+    else for (i = 0; i < blocks.length; i++) {
       var a = blocks[i], above = null, rearQ = null, leftQ = null, rightQ = null;
       for (j = 0; j < blocks.length; j++) {
         var q = blocks[j];
@@ -1321,20 +1719,20 @@
     blocks.forEach(function (bb) {
       var it = raw[bb.item] || {}, lim = Math.max(0, num(it.ustKg));
       if (!(lim > 0)) return;
-      var ups = blocks.filter(function (k) { return k.id !== bb.id && k.z >= bb.z + bb.dz - TOL && num((raw[k.item] || {}).kg) > 0 && overlapXY(k, bb) > 0; });
-      var top = 0, cx = bb.dx / bb.nx, cy = bb.dy / bb.ny;
-      if (ups.length) for (var ci = 0; ci < bb.nx; ci++) for (var cj = 0; cj < bb.ny; cj++) {
-        var cell = { x: bb.x + ci * cx, y: bb.y + cj * cy, dx: cx, dy: cy }, sum = 0;
-        for (var ck = 0; ck < ups.length; ck++) { var u = ups[ck]; sum += overlapXY(cell, u) * u.nz * num(raw[u.item].kg) / (u.ux * u.uy); }
-        if (sum > top) top = sum;
-      }
-      var per = top + (bb.nz - 1) * Math.max(0, num(it.kg));
+      if (bb.rl) return;
+      var per = ustYuk(bb, blocks, raw, R) + (bb.nz - 1) * Math.max(0, num(it.kg));
       if (per > lim * 1.002 + 0.5) out.crush.push({ id: bb.id, kg: per, max: lim });
     });
     blocks.forEach(function (b) {
-      var s = supportOf(b, blocks);
+      if (b.rl) return;
+      var s = supportOf(b, blocks, raw);
       if (s.ratio < 0.9) out.unsup.push({ id: b.id, ratio: s.ratio });
     });
+    if (yigili) {
+      var bosta = {}, kutu = kutular(blocks), rb = blocks.filter(function (b) { return b.rl; });
+      rolikBosta(rolikAyar(model), rb, kutu, itemMap(model)).forEach(function (q) { bosta[q.blok] = (bosta[q.blok] || 0) + 1; });
+      rb.forEach(function (b) { if (bosta[b.id]) out.unsup.push({ id: b.id, ratio: 1 - bosta[b.id] / b.n }); });
+    }
     // tahmini aks yükleri (kiriş modeli): çeki pimi ve dorse aks grubu
     var kp = num(truck.kp, 160), ax = num(truck.ax, 925), tt = Math.max(0, num(truck.trTare, 0));
     if (kg > 0 && ax - kp > 10) {
@@ -1370,10 +1768,13 @@
     plan: plan, analyze: analyze, orientsOf: orientsOf, moveTo: moveTo, slide: slide, rotate: rotate, split: split, rowOf: rowOf,
     // malın kapıdan geçebilen duruş sayısı (ok) / bütün duruşlar (all); door null ise kapı sınırı yok
     door: function (raw, truck) {
-      var kind = kindOf(raw), d = doorOf(truck), all = orientsOf(raw);
+      var kind = kindOf(raw), d = doorOf(truck), all = orientsOf(raw), cap = num(raw.w) + Math.max(0, num(raw.pay));
+      if (kind === 'rolik') return { all: 1, ok: !d || passDoor(cap, cap, d) ? 1 : 0, door: d };
       return { all: all.length, ok: doorOrients(raw, kind, all, d).length, door: d };
     },
     splitBy: splitBy, fill: fill, displace: displace, sync: sync, shift: shift, center: center, _carve: carve,
+    // dökme rolik ve sabitleme
+    yigin: yigin, rolikleri: rolikleri, rolikSay: rolikSay, sabitle: sabitle, dokme: dokme, kindOf: kindOf,
     stackOf: stackOf, supportOf: supportOf, dropZ: dropZ, stepSort: stepSort, STRATS: STRATS, _hit3: hit3, _simple: function (v) { if (v !== undefined) SIMPLE = v; return SIMPLE; }
   };
 });

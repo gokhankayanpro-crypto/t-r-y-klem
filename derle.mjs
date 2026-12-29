@@ -11,7 +11,8 @@ const fontlar = oku('yazitipi.css').split('\n').filter(Boolean).join('');
 const uygulama = readdirSync(join(kok, 'src/app')).filter((d) => d.endsWith('.js')).sort().map((d) => oku('app/' + d)).join('\n');
 const betik = (kod, ek = '') => `<script${ek}>\n${kod}</script>\n`;
 
-for (const [ad, kod] of [['uygulama', uygulama], ['motor', oku('motor.js')]]) {
+const motor = oku('istif.js') + oku('motor.js');   // aynı etikette: arka plan işçisi motorun metnini bu etiketten alır
+for (const [ad, kod] of [['uygulama', uygulama], ['motor', motor]]) {
   if (/<\/script/i.test(kod)) throw new Error(ad + ' içinde kapanan script etiketi var; sayfa bozulur.');
 }
 
@@ -37,7 +38,7 @@ ${oku('stil.css')}</style>
 </head>
 <body>
 ${oku('govde.html')}
-${betik(oku('motor.js'), ' id="tir-engine"')}${betik(oku('cizim2d.js'))}${betik(oku('sahne3d.js'))}${betik(oku('rapor.js'))}${betik(oku('depo.js'))}${betik(oku('karekod.js'))}${betik(uygulama)}</body>
+${betik(motor, ' id="tir-engine"')}${betik(oku('cizim2d.js'))}${betik(oku('sahne3d.js'))}${betik(oku('rapor.js'))}${betik(oku('depo.js'))}${betik(oku('karekod.js'))}${betik(uygulama)}</body>
 </html>
 `;
 
