@@ -5,10 +5,12 @@ function ov(a0, a1, b0, b1) { return Math.min(a1, b1) - Math.max(a0, b0); }
 const dokme = (it) => it.kind === 'rolik' && it.shape !== 'paletli', turu = (it) => it.kind === 'cuval' ? 'koli' : it.kind === 'rolik' ? 'palet' : it.kind === 'demir' ? 'diger' : it.kind;
 
 // opt.order=false: durak sırası aranmaz (elle düzeltilmiş ya da durağı değişmiş plan) · opt.done: tıra yüklenmiş bloklar · opt.fresh: son eşlemede yeni dizilenler
+// opt.once: önceki yerleşim. Elle kesilen bloğun parçası da eskisi gibi durur: aynı kenar aynı kadar taşar ama küçülen parçaya oranı büyür
 function check(model, hepsi, unplaced, opt = {}) {
   const E = [], t = model.truck, by = {}, ord = {}, blocks = hepsi.filter((b) => !b.rl);
   model.stops.forEach((s, i) => ord[s.id] = i + 1); model.items.forEach(i => by[i.id] = i);
-  const cnt = {}, ids = {};
+  const cnt = {}, ids = {}, icinde = (a, o) => a.x > o.x - 0.06 && a.y > o.y - 0.06 && a.z > o.z - 0.06 && a.x + a.dx < o.x + o.dx + 0.06 && a.y + a.dy < o.y + o.dy + 0.06 && a.z + a.dz < o.z + o.dz + 0.06;
+  const eskisiGibi = (a, sup) => !!opt.once && opt.once.some((o) => !o.rl && o.item === a.item && icinde(a, o)) && sup > opt.once.reduce((s, o) => s + (!o.rl && Math.abs(o.z + o.dz - a.z) < 0.1 ? Math.max(0, ov(a.x, a.x + a.dx, o.x, o.x + o.dx)) * Math.max(0, ov(a.y, a.y + a.dy, o.y, o.y + o.dy)) : 0), 0) - 1 && sup > 0.3 * a.dx * a.dy;
   for (const b of hepsi) {
     if (!by[b.item]) { E.push('listede olmayan mal ' + b.item); return E; }
     if (ids[b.id]) E.push('aynı kimlik iki kez ' + b.id); ids[b.id] = 1;
@@ -52,7 +54,7 @@ function check(model, hepsi, unplaced, opt = {}) {
         sup += dm >= 0.497 * w * d ? w * d : hep;
       }
     }
-    if (a.z > T && sup / (a.dx * a.dy) < 0.978) E.push('altı boş ' + a.id + ' %' + Math.round(100 * sup / (a.dx * a.dy)));
+    if (a.z > T && sup / (a.dx * a.dy) < 0.978 && !eskisiGibi(a, sup)) E.push('altı boş ' + a.id + ' %' + Math.round(100 * sup / (a.dx * a.dy)));
     if (a.z > T && ia.zemin && sups.some(b => b.item !== a.item)) E.push('başka malın üstüne konmaz ama konmuş ' + a.id);
     sups.forEach(b => {
       const ib = by[b.item];

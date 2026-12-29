@@ -1056,12 +1056,15 @@ textarea.in{height:auto;padding:10px 12px;line-height:1.4;resize:vertical;font-s
       var uz = s.x1 - s.x0, n = Math.max(2, Math.round(uz / 400)), ustte = K.filter(function (b) { return !b.demir && b.z > 1 && kes(b.x, b.x + b.dx, s.x0, s.x1) > 1; });
       var kat = K.filter(function (b) { return b.demir && kes(b.x, b.x + b.dx, s.x0, s.x1) > 1; });
       for (i = 0; i < n; i++) {
-        var m = s.x0 + uz * (i + 0.5) / n, x = null;
-        for (var a = 0; a < 80 && x === null; a++) [m - a, m + a].forEach(function (v) {
-          if (x === null && v > s.x0 + 10 && v < s.x1 - 10 && out.takoz.every(function (t) { return v < t.x - 4 || v > t.x + t.dx + 4; })) x = v;
+        // takozlardan 4 cm açıkta kalan en yakın yer; araları daha darsa kayışın en rahat sığdığı aralık
+        var m = Math.round(s.x0 + uz * (i + 0.5) / n), x = m, bos = -Infinity;
+        for (var a = 0; a < 80 && bos < 4; a++) [m - a, m + a].forEach(function (v) {
+          var u = 4;
+          if (bos >= 4 || v <= s.x0 + 10 || v >= s.x1 - 10) return;
+          out.takoz.forEach(function (t) { u = Math.min(u, Math.max(t.x - v, v - t.x - t.dx)); });
+          if (u > bos) { bos = u; x = v; }
         });
-        if (x === null) x = m;
-        out.girgir.push({ x: Math.round(x), yer: 'demir', hat: kayisHatti(x, [], kat, T.W), sonra: enCok(kat, adim), once: ustte.length ? Math.min.apply(null, ustte.map(adim)) : 0 });
+        out.girgir.push({ x: x, yer: 'demir', hat: kayisHatti(x, [], kat, T.W), sonra: enCok(kat, adim), once: ustte.length ? Math.min.apply(null, ustte.map(adim)) : 0 });
       }
     });
 
@@ -1724,10 +1727,11 @@ textarea.in{height:auto;padding:10px 12px;line-height:1.4;resize:vertical;font-s
   function stepSort(blocks, loaded) {
     if (!rolikVar(blocks)) return kutuSirala(blocks, loaded);
     var out = [], one = {}, bak = [], rb = blocks.filter(function (b) { return b.rl; }), oncekiler = [];
-    if (!rb.every(function (b) { return b.step > 0; })) rb.forEach(function (b, i) { b.step = i + 1; });   // bağlantıyla gelen yerleşimde adım yazmaz, bloklar sıralıdır
-    // Yüklenmişler öne gelir. İşaret sırayla konmadıysa altlarında yüklenmemiş mal kalmış olabilir: o da onlarla birlikte öne alınır, yoksa altı üstünden sonra yazılırdı.
+    if (!rb.every(function (b) { return b.step > 0; })) blocks.forEach(function (b, i) { b.step = i + 1; });   // bağlantıyla gelen yerleşimde adım yazmaz, bloklar sıralıdır
+    // Yüklenmişler öne gelir. İşaret sırayla konmadıysa altlarında (roliğin yanında da) yüklenmemiş mal kalmış olabilir: o da onlarla birlikte öne alınır, yoksa dayanağı üstünden sonra yazılırdı.
+    function dayanak(b) { return supportOf(b, blocks).sup.concat(b.rl ? blocks.filter(function (o) { return !o.rl && !(o.step > b.step) && yukluRolik([o], rolikleri([b])); }) : []); }
     blocks.forEach(function (b) { if (loaded && loaded[b.id]) { one[b.id] = true; bak.push(b); } });
-    while (bak.length) supportOf(bak.pop(), blocks).sup.forEach(function (q) { if (!one[q.id]) { one[q.id] = true; bak.push(q); } });
+    while (bak.length) dayanak(bak.pop()).forEach(function (q) { if (!one[q.id]) { one[q.id] = true; bak.push(q); } });
     [true, false].forEach(function (yk) {   // kalanlar sıralanırken yüklenmiş kutular da hesaba katılır: sırayla yüklenirken kalan adımların sırası değişmez
       var l = blocks.filter(function (b) { return !!one[b.id] === yk; }), R = l.filter(function (b) { return b.rl; }), K;
       R.sort(function (a, b) { return a.step - b.step; });   // yığının kendi içindeki sırası korunur
@@ -2361,7 +2365,8 @@ textarea.in{height:auto;padding:10px 12px;line-height:1.4;resize:vertical;font-s
   // done: { blok kimliği: 1 } tıra yüklenmiş bloklar (çıkan ve bölünen bloklara göre güncellenir).
   // idBase: kullanılmış en büyük blok numarası; fotoğraf ve işaretler blok kimliğine bağlı olduğundan kimlikler yeniden kullanılmaz.
   // Dönen: { blocks, unplaced:[{item,qty}], bad, moved: yerinden çıkıp yeniden dizilen adet, added: yeni dizilen adet, fresh: { yeni blok kimliği: 1 } }
-  function sync(model, blocks, done, idBase) {
+  // yarim: bir önceki eşleme bitmeden kalınmış, silinen malın blokları yerleşimden çıkmış ama üstündekiler henüz inmemiş; altı boşalan blok yerinde sayılmaz.
+  function sync(model, blocks, done, idBase, yarim) {
     done = done || {};
     var truck = model.truck, pp = prep(model), im = {}, raws = {}, i, k, tam = blocks, yigili = pp.rolik.length > 0 || rolikVar(blocks);
     if (yigili) blocks = kutular(blocks);
@@ -2369,7 +2374,7 @@ textarea.in{height:auto;padding:10px 12px;line-height:1.4;resize:vertical;font-s
     pp.items.forEach(function (it) { im[it.id] = it; });
     (model.items || []).forEach(function (r) { raws[r.id] = r; });
     var r0 = {}, was = {}, cur = [];
-    blocks.forEach(function (b) { r0[b.id] = supportOf(b, blocks, im).ratio; if (im[b.item]) was[b.item] = (was[b.item] || 0) + b.n; });
+    blocks.forEach(function (b) { r0[b.id] = yarim ? 1 : supportOf(b, blocks, im).ratio; if (im[b.item]) was[b.item] = (was[b.item] || 0) + b.n; });
     blocks.forEach(function (b) {
       if (!im[b.item] || !fitsItem(b, raws[b.item], im[b.item], truck)) return;
       var c = cloneB(b);
@@ -5707,9 +5712,9 @@ function planRestore(o) {
   for (k in done) began = true;
   // Elle dokunulmamış yerleşim yalnızca yük listesiyle ve dorseyle birebir tutuyorsa geri getirilir; tutmuyorsa çağıran yeniden hesaplar.
   if (o.man === false && !began && !fits) return false;
-  ST.plan = { blocks: blocks, unplaced: un, bad: bad, manual: o.man !== false, stale: false, done: done, idMax: fin(o.idMax) ? o.idMax : 0, note: null };
+  ST.plan = { blocks: blocks, unplaced: un, bad: bad, manual: o.man !== false, stale: !!o.stale, done: done, idMax: fin(o.idMax) ? o.idMax : 0, note: null };
   ST.hist = [];
-  // Elle düzeltilmiş ya da yüklemesi başlamış plan, listenin eski hâlinde kalmış olabilir (önceki sürümler öyle bırakıyordu): listeyle eşlenir.
+  // Elle düzeltilmiş ya da yüklemesi başlamış plan, listenin eski hâlinde kalmış olabilir (hesap bitmeden sayfa kapandıysa stale yazar): listeyle eşlenir.
   if (!fits) syncNow(); else { E.stepSort(ST.plan.blocks, done); analyze(); }
   return true;
 }
@@ -5781,7 +5786,7 @@ function recalc() {
    ekran donmaz: o sırada eski yerleşim ekranda kalır, 3B'nin altında "Plan hesaplanıyor" yazar. Worker açılamazsa her zaman hemen hesaplanır. */
 var PW = { w: null, dead: false, id: 0, ms: 0, syncMs: 0 };
 var WORKER_TAIL = '\nself.onmessage=function(e){var d=e.data,E=self.TirEngine,t=Date.now(),r;try{' +
-  'if(d.fn==="sync"){r=E.sync(d.input,d.blocks,d.done,d.idBase);r.done=d.done;r.ms=Date.now()-t;}' +
+  'if(d.fn==="sync"){r=E.sync(d.input,d.blocks,d.done,d.idBase,d.yarim);r.done=d.done;r.ms=Date.now()-t;}' +
   'else{var q=E.plan(d.input,d.opts);r={blocks:q.blocks,unplaced:q.unplaced,bad:q.bad,meta:{tried:q.meta.tried,ms:q.meta.ms}};}' +
   'self.postMessage({id:d.id,fn:d.fn,ok:true,r:r});}catch(err){self.postMessage({id:d.id,fn:d.fn,ok:false});}};';
 function planWorker() {
@@ -5843,12 +5848,12 @@ function busyNote() {
 // Şimdi yerleşim listeyle birebir eşlenir: yeni mal boş yere dizilir, silinen çıkar, sığmayan ayrıca gösterilir; dokunulmayan mal yerinde kalır.
 function syncSoon() {
   var big = ST.model.items.length > 40 || ST.plan.blocks.length > 150 || PW.syncMs > 150;
-  if (!big || !sendWork('sync', { input: engineInput(ST.model), blocks: ST.plan.blocks, done: ST.plan.done, idBase: ST.plan.idMax || 0 })) syncNow();
+  if (!big || !sendWork('sync', { input: engineInput(ST.model), blocks: ST.plan.blocks, done: ST.plan.done, idBase: ST.plan.idMax || 0, yarim: ST.plan.stale })) syncNow();
 }
 function syncNow() {
   var t = Date.now(), r;
   PW.id++;
-  try { r = E.sync(engineInput(ST.model), ST.plan.blocks, ST.plan.done, ST.plan.idMax || 0); }
+  try { r = E.sync(engineInput(ST.model), ST.plan.blocks, ST.plan.done, ST.plan.idMax || 0, ST.plan.stale); }
   catch (e) { recalc(); return; }
   PW.syncMs = Date.now() - t;
   applySync(r);

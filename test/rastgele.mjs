@@ -22,7 +22,7 @@ async function bir(tohum) {
   const r = rng(tohum * 7919), ri = (a, b) => a + Math.floor(r() * (b - a + 1)), sec = (a) => a[ri(0, a.length - 1)], hata = [], iz = [], tel = tohum % 3 !== 0;
   const c = await br.newContext(tel ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'tr-TR' } : { viewport: { width: 1440, height: 900 }, locale: 'tr-TR' }), p = await c.newPage();
   p.on('pageerror', (e) => hata.push('sayfa hatası: ' + String(e.stack || e).slice(0, 400))); p.on('console', (m) => { if (m.type() === 'error') hata.push('konsol: ' + m.text().slice(0, 200)); });
-  await p.goto(ADRES, { waitUntil: 'load' }); await p.waitForFunction(() => window.__tir && window.__tir.ST.plan); let denetim = 0;
+  await p.goto(ADRES, { waitUntil: 'load' }); await p.waitForFunction(() => window.__tir && window.__tir.ST.plan); let denetim = 0, once = null;
   // her ikinci tohum rolikli bir yükle başlar: dört örnek yükten biri, dorse ayarları da değişik
   if (tohum % 2 === 0) { const ad = Object.keys(DENEME)[(tohum / 2) % 4], m = DENEME[ad]; iz.push(ad); await p.evaluate(([d, tente, tek]) => { const M = __tir.ST.model; M.sample = false; M.stops = d.stops.map((s, i) => Object.assign({}, M.stops[i % M.stops.length], s)); M.items = d.items.map((x) => Object.assign({}, M.items[0], { note: '', firm: '', code: '', adrUn: '', adrCls: '' }, x)); Object.assign(M.rules, d.rules); M.truck.tente = tente; if (tek) M.truck.destek = 1; __tir.recalc(); __tir.renderAll(); }, [m, r() < 0.8, r() < 0.3]); await p.waitForFunction(() => !window.__tir.ST.plan.busy, null, { timeout: 20000 }); }
   for (let i = 0; i < NA && !hata.length; i++) {
@@ -70,7 +70,7 @@ async function bir(tohum) {
     const dis = {}; d.u.forEach((u) => { dis[u.item] = (dis[u.item] || 0) + u.qty; });   // arkadan bakışta sığmayanlar çizilmez, dorsenin önünü kapatırlardı
     if (!d.up) d.m.items.forEach((it) => { const tam = it.l > 0 && it.w > 0 && it.h > 0 && it.qty >= 1; if (!d.g.includes(it.stop) && (by[it.id] || 0) !== (tam ? Math.floor(it.qty) - (d.arka ? dis[it.id] || 0 : 0) : 0)) hata.push(it.name + ': listede ' + it.qty + ', çizilen ' + (by[it.id] || 0)); });
     const m = { truck: dorse(d.m.truck), stops: d.m.stops, items: d.m.items };
-    check(m, d.b, d.u, { order: false, turned: true, done: d.dn, fresh: {} }).slice(0, 3).forEach((x) => hata.push(x));
+    check(m, d.b, d.u, { order: false, turned: true, done: d.dn, fresh: {}, once }).slice(0, 3).forEach((x) => hata.push(x)); once = d.b;
     sabitDenet(m, d.b, d.s, d.dn).slice(0, 2).forEach((x) => hata.push('sabitleme: ' + x));
     if (d.c.verts !== koseler(d.c.blocks)) hata.push('köşe sayısı ' + d.c.verts + ', olması gereken ' + koseler(d.c.blocks));
   }

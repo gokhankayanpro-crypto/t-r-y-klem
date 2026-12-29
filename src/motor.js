@@ -543,10 +543,11 @@
   function stepSort(blocks, loaded) {
     if (!rolikVar(blocks)) return kutuSirala(blocks, loaded);
     var out = [], one = {}, bak = [], rb = blocks.filter(function (b) { return b.rl; }), oncekiler = [];
-    if (!rb.every(function (b) { return b.step > 0; })) rb.forEach(function (b, i) { b.step = i + 1; });   // bağlantıyla gelen yerleşimde adım yazmaz, bloklar sıralıdır
-    // Yüklenmişler öne gelir. İşaret sırayla konmadıysa altlarında yüklenmemiş mal kalmış olabilir: o da onlarla birlikte öne alınır, yoksa altı üstünden sonra yazılırdı.
+    if (!rb.every(function (b) { return b.step > 0; })) blocks.forEach(function (b, i) { b.step = i + 1; });   // bağlantıyla gelen yerleşimde adım yazmaz, bloklar sıralıdır
+    // Yüklenmişler öne gelir. İşaret sırayla konmadıysa altlarında (roliğin yanında da) yüklenmemiş mal kalmış olabilir: o da onlarla birlikte öne alınır, yoksa dayanağı üstünden sonra yazılırdı.
+    function dayanak(b) { return supportOf(b, blocks).sup.concat(b.rl ? blocks.filter(function (o) { return !o.rl && !(o.step > b.step) && yukluRolik([o], rolikleri([b])); }) : []); }
     blocks.forEach(function (b) { if (loaded && loaded[b.id]) { one[b.id] = true; bak.push(b); } });
-    while (bak.length) supportOf(bak.pop(), blocks).sup.forEach(function (q) { if (!one[q.id]) { one[q.id] = true; bak.push(q); } });
+    while (bak.length) dayanak(bak.pop()).forEach(function (q) { if (!one[q.id]) { one[q.id] = true; bak.push(q); } });
     [true, false].forEach(function (yk) {   // kalanlar sıralanırken yüklenmiş kutular da hesaba katılır: sırayla yüklenirken kalan adımların sırası değişmez
       var l = blocks.filter(function (b) { return !!one[b.id] === yk; }), R = l.filter(function (b) { return b.rl; }), K;
       R.sort(function (a, b) { return a.step - b.step; });   // yığının kendi içindeki sırası korunur
@@ -1180,7 +1181,8 @@
   // done: { blok kimliği: 1 } tıra yüklenmiş bloklar (çıkan ve bölünen bloklara göre güncellenir).
   // idBase: kullanılmış en büyük blok numarası; fotoğraf ve işaretler blok kimliğine bağlı olduğundan kimlikler yeniden kullanılmaz.
   // Dönen: { blocks, unplaced:[{item,qty}], bad, moved: yerinden çıkıp yeniden dizilen adet, added: yeni dizilen adet, fresh: { yeni blok kimliği: 1 } }
-  function sync(model, blocks, done, idBase) {
+  // yarim: bir önceki eşleme bitmeden kalınmış, silinen malın blokları yerleşimden çıkmış ama üstündekiler henüz inmemiş; altı boşalan blok yerinde sayılmaz.
+  function sync(model, blocks, done, idBase, yarim) {
     done = done || {};
     var truck = model.truck, pp = prep(model), im = {}, raws = {}, i, k, tam = blocks, yigili = pp.rolik.length > 0 || rolikVar(blocks);
     if (yigili) blocks = kutular(blocks);
@@ -1188,7 +1190,7 @@
     pp.items.forEach(function (it) { im[it.id] = it; });
     (model.items || []).forEach(function (r) { raws[r.id] = r; });
     var r0 = {}, was = {}, cur = [];
-    blocks.forEach(function (b) { r0[b.id] = supportOf(b, blocks, im).ratio; if (im[b.item]) was[b.item] = (was[b.item] || 0) + b.n; });
+    blocks.forEach(function (b) { r0[b.id] = yarim ? 1 : supportOf(b, blocks, im).ratio; if (im[b.item]) was[b.item] = (was[b.item] || 0) + b.n; });
     blocks.forEach(function (b) {
       if (!im[b.item] || !fitsItem(b, raws[b.item], im[b.item], truck)) return;
       var c = cloneB(b);

@@ -539,12 +539,15 @@
       var uz = s.x1 - s.x0, n = Math.max(2, Math.round(uz / 400)), ustte = K.filter(function (b) { return !b.demir && b.z > 1 && kes(b.x, b.x + b.dx, s.x0, s.x1) > 1; });
       var kat = K.filter(function (b) { return b.demir && kes(b.x, b.x + b.dx, s.x0, s.x1) > 1; });
       for (i = 0; i < n; i++) {
-        var m = s.x0 + uz * (i + 0.5) / n, x = null;
-        for (var a = 0; a < 80 && x === null; a++) [m - a, m + a].forEach(function (v) {
-          if (x === null && v > s.x0 + 10 && v < s.x1 - 10 && out.takoz.every(function (t) { return v < t.x - 4 || v > t.x + t.dx + 4; })) x = v;
+        // takozlardan 4 cm açıkta kalan en yakın yer; araları daha darsa kayışın en rahat sığdığı aralık
+        var m = Math.round(s.x0 + uz * (i + 0.5) / n), x = m, bos = -Infinity;
+        for (var a = 0; a < 80 && bos < 4; a++) [m - a, m + a].forEach(function (v) {
+          var u = 4;
+          if (bos >= 4 || v <= s.x0 + 10 || v >= s.x1 - 10) return;
+          out.takoz.forEach(function (t) { u = Math.min(u, Math.max(t.x - v, v - t.x - t.dx)); });
+          if (u > bos) { bos = u; x = v; }
         });
-        if (x === null) x = m;
-        out.girgir.push({ x: Math.round(x), yer: 'demir', hat: kayisHatti(x, [], kat, T.W), sonra: enCok(kat, adim), once: ustte.length ? Math.min.apply(null, ustte.map(adim)) : 0 });
+        out.girgir.push({ x: x, yer: 'demir', hat: kayisHatti(x, [], kat, T.W), sonra: enCok(kat, adim), once: ustte.length ? Math.min.apply(null, ustte.map(adim)) : 0 });
       }
     });
 

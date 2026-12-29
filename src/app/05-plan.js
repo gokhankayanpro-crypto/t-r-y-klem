@@ -56,9 +56,9 @@ function planRestore(o) {
   for (k in done) began = true;
   // Elle dokunulmamış yerleşim yalnızca yük listesiyle ve dorseyle birebir tutuyorsa geri getirilir; tutmuyorsa çağıran yeniden hesaplar.
   if (o.man === false && !began && !fits) return false;
-  ST.plan = { blocks: blocks, unplaced: un, bad: bad, manual: o.man !== false, stale: false, done: done, idMax: fin(o.idMax) ? o.idMax : 0, note: null };
+  ST.plan = { blocks: blocks, unplaced: un, bad: bad, manual: o.man !== false, stale: !!o.stale, done: done, idMax: fin(o.idMax) ? o.idMax : 0, note: null };
   ST.hist = [];
-  // Elle düzeltilmiş ya da yüklemesi başlamış plan, listenin eski hâlinde kalmış olabilir (önceki sürümler öyle bırakıyordu): listeyle eşlenir.
+  // Elle düzeltilmiş ya da yüklemesi başlamış plan, listenin eski hâlinde kalmış olabilir (hesap bitmeden sayfa kapandıysa stale yazar): listeyle eşlenir.
   if (!fits) syncNow(); else { E.stepSort(ST.plan.blocks, done); analyze(); }
   return true;
 }
@@ -130,7 +130,7 @@ function recalc() {
    ekran donmaz: o sırada eski yerleşim ekranda kalır, 3B'nin altında "Plan hesaplanıyor" yazar. Worker açılamazsa her zaman hemen hesaplanır. */
 var PW = { w: null, dead: false, id: 0, ms: 0, syncMs: 0 };
 var WORKER_TAIL = '\nself.onmessage=function(e){var d=e.data,E=self.TirEngine,t=Date.now(),r;try{' +
-  'if(d.fn==="sync"){r=E.sync(d.input,d.blocks,d.done,d.idBase);r.done=d.done;r.ms=Date.now()-t;}' +
+  'if(d.fn==="sync"){r=E.sync(d.input,d.blocks,d.done,d.idBase,d.yarim);r.done=d.done;r.ms=Date.now()-t;}' +
   'else{var q=E.plan(d.input,d.opts);r={blocks:q.blocks,unplaced:q.unplaced,bad:q.bad,meta:{tried:q.meta.tried,ms:q.meta.ms}};}' +
   'self.postMessage({id:d.id,fn:d.fn,ok:true,r:r});}catch(err){self.postMessage({id:d.id,fn:d.fn,ok:false});}};';
 function planWorker() {
@@ -192,12 +192,12 @@ function busyNote() {
 // Şimdi yerleşim listeyle birebir eşlenir: yeni mal boş yere dizilir, silinen çıkar, sığmayan ayrıca gösterilir; dokunulmayan mal yerinde kalır.
 function syncSoon() {
   var big = ST.model.items.length > 40 || ST.plan.blocks.length > 150 || PW.syncMs > 150;
-  if (!big || !sendWork('sync', { input: engineInput(ST.model), blocks: ST.plan.blocks, done: ST.plan.done, idBase: ST.plan.idMax || 0 })) syncNow();
+  if (!big || !sendWork('sync', { input: engineInput(ST.model), blocks: ST.plan.blocks, done: ST.plan.done, idBase: ST.plan.idMax || 0, yarim: ST.plan.stale })) syncNow();
 }
 function syncNow() {
   var t = Date.now(), r;
   PW.id++;
-  try { r = E.sync(engineInput(ST.model), ST.plan.blocks, ST.plan.done, ST.plan.idMax || 0); }
+  try { r = E.sync(engineInput(ST.model), ST.plan.blocks, ST.plan.done, ST.plan.idMax || 0, ST.plan.stale); }
   catch (e) { recalc(); return; }
   PW.syncMs = Date.now() - t;
   applySync(r);
