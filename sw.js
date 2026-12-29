@@ -1,6 +1,6 @@
 /* İnternetsiz açılma. Kökteki sw.js bu dosyadan üretilir (node derle.mjs). Önbellek adlarındaki kısaltma dosyaların özetidir:
    içerik değişince ad da değişir, eski önbellek silinir. Aynı adreste başka uygulamalar da var: yalnızca adı "tir-plani-" ile başlayan önbelleklere dokunulur. */
-const ON = 'tir-plani-', SAYFA = ON + 'abe8c64247', EK = ON + 'ek-6144afbdd5';
+const ON = 'tir-plani-', SAYFA = ON + '4716435f06', EK = ON + 'ek-6144afbdd5';
 const ANA = ['./', 'manifest.webmanifest', 'simge/192.png', 'simge/512.png', 'simge/maskable-512.png', 'simge/apple-180.png'];
 const KITAPLIK = ['lib/xlsx.full.min.js', 'zxing/reader.js', 'zxing/reader.wasm'];   // Excel ve barkod: büyük, seyrek değişir
 const kapsam = new URL('./', location.href).pathname;

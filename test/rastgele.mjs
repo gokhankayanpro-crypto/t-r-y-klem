@@ -8,7 +8,7 @@ import { dirname, join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 let pw; try { pw = require('playwright'); } catch (e) { pw = createRequire('/')('playwright'); }
-const { check, rng } = require('./denetle.cjs');
+const { check, sabitDenet, dorse, koseler, rng, DENEME } = require('./denetle.cjs');
 const kok = join(dirname(fileURLToPath(import.meta.url)), '..'), S0 = +process.argv[2] || 1, NS = +process.argv[3] || 8, NA = +process.argv[4] || 120;
 const TIP = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm' };
 const sunucu = http.createServer((q, r) => { let y = decodeURIComponent(q.url.split('?')[0]); if (y.endsWith('/')) y += 'index.html'; const f = join(kok, normalize(y)); if (!f.startsWith(kok) || !existsSync(f) || statSync(f).isDirectory()) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': TIP[extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); r.end(readFileSync(f)); });
@@ -23,6 +23,8 @@ async function bir(tohum) {
   const c = await br.newContext(tel ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'tr-TR' } : { viewport: { width: 1440, height: 900 }, locale: 'tr-TR' }), p = await c.newPage();
   p.on('pageerror', (e) => hata.push('sayfa hatası: ' + String(e.stack || e).slice(0, 400))); p.on('console', (m) => { if (m.type() === 'error') hata.push('konsol: ' + m.text().slice(0, 200)); });
   await p.goto(ADRES, { waitUntil: 'load' }); await p.waitForFunction(() => window.__tir && window.__tir.ST.plan); let denetim = 0;
+  // her ikinci tohum rolikli bir yükle başlar: dört örnek yükten biri, dorse ayarları da değişik
+  if (tohum % 2 === 0) { const ad = Object.keys(DENEME)[(tohum / 2) % 4], m = DENEME[ad]; iz.push(ad); await p.evaluate(([d, tente, tek]) => { const M = __tir.ST.model; M.sample = false; M.stops = d.stops.map((s, i) => Object.assign({}, M.stops[i % M.stops.length], s)); M.items = d.items.map((x) => Object.assign({}, M.items[0], { note: '', firm: '', code: '', adrUn: '', adrCls: '' }, x)); Object.assign(M.rules, d.rules); M.truck.tente = tente; if (tek) M.truck.destek = 1; __tir.recalc(); __tir.renderAll(); }, [m, r() < 0.8, r() < 0.3]); await p.waitForFunction(() => !window.__tir.ST.plan.busy, null, { timeout: 20000 }); }
   for (let i = 0; i < NA && !hata.length; i++) {
     const zar = r(); let ne = '';
     if (zar < 0.34) {   // işe yarayan bir iş baştan sona: mal ekle/değiştir, adım yükle, elle taşı, geri al, listeyi yapıştır
@@ -61,14 +63,16 @@ async function bir(tohum) {
     if (r() < 0.05) { await p.evaluate(([x, y]) => { const v = __tir.ST.viewer, b = document.getElementById('viewer').getBoundingClientRect(), id = v && v.pick(x * b.width, y * b.height); if (id && !String(id).startsWith('out:')) document.getElementById('flat').dispatchEvent(new Event('noop')); }, [r(), r()]); }
     if (r() < 0.04) { await p.reload(); await p.waitForFunction(() => window.__tir && window.__tir.ST.plan); iz.push('(yenile)'); }
     await p.waitForFunction(() => !window.__tir.ST.plan.busy, null, { timeout: 20000 });
-    const d = await p.evaluate(() => { const { ST, check } = __tir; __tir.ST.viewer.render(); return { m: ST.model, b: ST.plan.blocks, u: ST.plan.unplaced, k: check(), c: ST.viewer.drawn(), g: Object.keys(ST.ui.hidden), up: ST.ui.upTo, arka: ST.viewer.view() === 'rear' }; });
+    const d = await p.evaluate(() => { const { ST, check } = __tir; __tir.ST.viewer.render(); return { m: ST.model, b: ST.plan.blocks, u: ST.plan.unplaced, dn: ST.plan.done, s: __tir.sabit(), k: check(), c: ST.viewer.drawn(), g: Object.keys(ST.ui.hidden), up: ST.ui.upTo, arka: ST.viewer.view() === 'rear' }; });
     denetim++;
     if (d.k.err) hata.push('liste ile 3B tutmuyor ' + JSON.stringify(d.k));
     const by = {}; d.c.blocks.forEach((b) => { const k = String(b.key).replace('out:', ''); by[k] = (by[k] || 0) + b.n; });
     const dis = {}; d.u.forEach((u) => { dis[u.item] = (dis[u.item] || 0) + u.qty; });   // arkadan bakışta sığmayanlar çizilmez, dorsenin önünü kapatırlardı
     if (!d.up) d.m.items.forEach((it) => { const tam = it.l > 0 && it.w > 0 && it.h > 0 && it.qty >= 1; if (!d.g.includes(it.stop) && (by[it.id] || 0) !== (tam ? Math.floor(it.qty) - (d.arka ? dis[it.id] || 0 : 0) : 0)) hata.push(it.name + ': listede ' + it.qty + ', çizilen ' + (by[it.id] || 0)); });
-    const T = d.m.truck, t = { L: T.L - T.gapF - T.gapR, W: T.W - 2 * T.gapS, H: T.H + T.kademe * T.kademeCm - T.gapT, side: T.side, doorW: T.doorW, doorH: T.doorH };
-    check({ truck: t, stops: d.m.stops, items: d.m.items }, d.b, d.u, { order: false, turned: true }).slice(0, 3).forEach((x) => hata.push(x));
+    const m = { truck: dorse(d.m.truck), stops: d.m.stops, items: d.m.items };
+    check(m, d.b, d.u, { order: false, turned: true, done: d.dn, fresh: {} }).slice(0, 3).forEach((x) => hata.push(x));
+    sabitDenet(m, d.b, d.s, d.dn).slice(0, 2).forEach((x) => hata.push('sabitleme: ' + x));
+    if (d.c.verts !== koseler(d.c.blocks)) hata.push('köşe sayısı ' + d.c.verts + ', olması gereken ' + koseler(d.c.blocks));
   }
   if (hata.length) await p.screenshot({ path: (process.env.EKRAN_RESIM || '/tmp') + '/rastgele-' + tohum + '.png' }).catch(() => {});
   await c.close(); sonuc.push(hata.length); console.log((hata.length ? '✗' : '✓') + ' tohum ' + tohum + ', ' + denetim + ' adım' + (hata.length ? '\n   ' + [...new Set(hata)].slice(0, 5).join('\n   ') + '\n   son basılanlar: ' + iz.slice(-14).join(' > ') : ''));

@@ -1,12 +1,15 @@
-var KINDS = { koli: { t: 'Koli', u: 'koli' }, palet: { t: 'Palet', u: 'palet' }, diger: { t: 'Diğer', u: 'adet' }, ozel: { t: 'Özel yük', u: 'adet' } };
+var KINDS = { koli: { t: 'Koli', u: 'koli' }, palet: { t: 'Palet', u: 'palet' }, diger: { t: 'Diğer', u: 'adet' }, ozel: { t: 'Özel yük', u: 'adet' },
+  rolik: { t: 'Rolik', u: 'rolik' }, cuval: { t: 'Çuval', u: 'çuval' }, demir: { t: 'Demir', u: 'adet' } };   // yeni tür hep SONA: şablon kodu ve bağlantı sırayla yazar
+// Türün gelebileceği biçimler (ilki varsayılan). Rolik: tek tek (dökme), streçli paket ya da paletli
+var SEKIL = { diger: ['kutu', 'uzun', 'silindir'], rolik: ['tek', 'paket', 'paletli'], demir: ['uzun'] };
 var ST = {
   model: null,
   // idMax: bugüne kadar kullanılmış en büyük blok numarası (fotoğraf ve "yüklendi" işareti blok kimliğine bağlı; numara yeniden kullanılmaz)
   plan: { blocks: [], unplaced: [], bad: [], manual: false, stale: false, done: {}, idMax: 0, note: null },
   hist: [],
   an: null,
-  // tab: açık bölüm · upTo: adım süzgeci · sel: seçili blok · focus: 3B'de öne çıkarılan mal · hidden: gizlenen duraklar · cut: bloktan ayrılacak miktar
-  ui: { tab: 'mallar', view: '3d', upTo: 0, sel: null, focus: null, hidden: {}, move: false, editOpen: false, big: false, cut: null, fresh: null },
+  // tab: açık bölüm · upTo: adım süzgeci · sel: seçili blok · focus: 3B'de öne çıkarılan mal · hidden: gizlenen duraklar · cut: bloktan ayrılacak miktar · sab: Sabitleme bölümünde dokunulan satır
+  ui: { tab: 'mallar', view: '3d', upTo: 0, sel: null, focus: null, hidden: {}, move: false, editOpen: false, big: false, cut: null, fresh: null, sab: null },
   // rev: ekrandaki planın dayandığı kaydın zamanı (0: kaydı yok) · yerYok: açık plan belleğe yazılamıyor, yer dolu
   viewer: null, pal: null, flat: false, rev: 0, yerYok: false
 };
@@ -14,7 +17,9 @@ var ST = {
 function defTruck() {
   return { name: 'Standart dorse', L: 1360, W: 240, H: 285, kademe: 0, kademeCm: 5, gross: 42000, tare: 15000, trTare: 7000, kp: 160, ax: 925, kpMax: 11000, axMax: 24000, axOn: true, tol: 0, side: false,
     // arka kapı açıklığı (0 = iç ölçüyle aynı) · boş bırakılacak paylar: ön, arka, her iki yan, tavan · yük bağlama tahmini (kayış STF daN, zemin sürtünmesi)
-    doorW: 0, doorH: 0, gapF: 0, gapR: 0, gapS: 0, gapT: 0, lashOn: true, stf: 400, mu: 0.3 };
+    doorW: 0, doorH: 0, gapF: 0, gapR: 0, gapS: 0, gapT: 0, lashOn: true, stf: 400, mu: 0.3,
+    // yanı çadır mı · yan kapak yüksekliği · iki baba arası · kapağın üstündeki çadır demiri sayısı · direk kalınlığı (rolik bu kadar içeride durur) · yana gelen her roliğin arkasındaki direk sayısı · rolik en çok nereye kadar (0 = tavandan 8 cm aşağı)
+    tente: true, kapak: 60, baba: 340, cadir: 4, direk: 4, destek: 2, rolH: 0 };
 }
 // Hazır dorse tipleri: tipik iç ölçüler ve ağırlıklar. Araçtan araca değişir; kendi aracınızla karşılaştırıp düzeltin ve kaydedin.
 var PRESETS = [
@@ -32,7 +37,9 @@ function presetTruck(id) {
   for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i][0] === id) {
     var cur = ST.model.truck, t = defTruck(), p = PRESETS[i][2], k;
     t.stf = cur.stf; t.mu = cur.mu; t.lashOn = cur.lashOn;   // yük bağlama ayarları araçtan bağımsız: korunur
+    t.direk = cur.direk; t.destek = cur.destek;
     for (k in p) t[k] = p[k];
+    t.tente = !(t.doorW > 0 || t.doorH > 0);   // kapı ölçüsü yazılı olanlar kapalı kasadır
     if (id !== '__std') t.name = PRESETS[i][1];
     return t;
   }
@@ -44,14 +51,15 @@ function defItem(kind, stop) {
   return {
     id: uid('i'), stop: stop, code: '', name: '', firm: '',   // malın kodu, adı ve firması: listede, 3B'de ve raporda çıkar
     kind: k, l: k === 'palet' ? 120 : 0, w: k === 'palet' ? 80 : 0, h: 0, qty: 1, kg: 0, pay: 0,
-    dik: true, yan: k === 'koli', ters: k === 'koli', yon: 'auto', ustYok: k === 'ozel', zemin: k === 'diger' || k === 'ozel', kat: 0, ustKg: 0, note: '',
-    yanMax: 0, shape: 'kutu',   // en fazla yan yana (0 = sınır yok) · "Diğer" türünde şekil: kutu, uzun (demir, boru), silindir (rulo, top)
-    adrUn: '', adrCls: ''   // tehlikeli madde: UN numarası ve ADR sınıfı (boş = değil)
+    dik: true, yan: k === 'koli', ters: k === 'koli', yon: 'auto', ustYok: k === 'ozel', zemin: k === 'diger' || k === 'ozel' || k === 'demir', kat: 0, ustKg: 0, note: '',
+    yanMax: 0, shape: (SEKIL[k] || ['kutu'])[0],   // en fazla yan yana (0 = sınır yok) · şekil ya da geliş biçimi: SEKIL
+    adrUn: '', adrCls: '',   // tehlikeli madde: UN numarası ve ADR sınıfı (boş = değil)
+    cik: 0   // demirin ucundaki çıkıntının üstünden taşan yüksekliği, cm (üstüne konan mal için altlık kalınlığı)
   };
 }
 // Malın kimliği dışında kalan, şablona ve yedeğe yazılan alanları (tek liste: yeni alan eklenince hiçbir yerde unutulmasın)
-var ITEM_F = ['code', 'name', 'firm', 'kind', 'l', 'w', 'h', 'kg', 'pay', 'dik', 'yan', 'ters', 'yon', 'ustYok', 'zemin', 'kat', 'ustKg', 'yanMax', 'shape', 'note', 'adrUn', 'adrCls'];
-var ITEM_LIM = { l: 1e5, w: 1e5, h: 1e5, kg: 1e9, pay: 1e4, kat: 1e3, ustKg: 1e9, yanMax: 100 };
+var ITEM_F = ['code', 'name', 'firm', 'kind', 'l', 'w', 'h', 'kg', 'pay', 'dik', 'yan', 'ters', 'yon', 'ustYok', 'zemin', 'kat', 'ustKg', 'yanMax', 'shape', 'note', 'adrUn', 'adrCls', 'cik'];
+var ITEM_LIM = { l: 1e5, w: 1e5, h: 1e5, kg: 1e9, pay: 1e4, kat: 1e3, ustKg: 1e9, yanMax: 100, cik: 100 };
 // Mal alanlarını güvenli hâle getirir (plandan, şablondan, yedekten ya da koddan gelen). Eksik alanlar varsayılana döner.
 function fixItemFields(it) {
   var b = defItem(it.kind, ''), q;
@@ -61,7 +69,10 @@ function fixItemFields(it) {
   it.yanMax = Math.floor(it.yanMax); it.kat = Math.floor(it.kat);
   it.code = str(it.code, 60).trim(); it.name = str(it.name, 200); it.firm = str(it.firm, 80).trim(); it.note = str(it.note, 500);
   it.yon = (it.yon === 'dik' || it.yon === 'yan') ? it.yon : 'auto';
-  it.shape = (it.kind === 'diger' && (it.shape === 'uzun' || it.shape === 'silindir')) ? it.shape : 'kutu';
+  var sek = SEKIL[it.kind] || ['kutu'];
+  it.shape = sek.indexOf(it.shape) >= 0 ? it.shape : sek[0];
+  if (it.kind !== 'demir') it.cik = 0;
+  if (E.dokme(it)) { it.h = it.w; it.dik = true; it.yan = it.ters = false; it.yon = 'auto'; it.yanMax = it.ustKg = 0; }   // dökme rolik: w çaptır, hep boyuna yatar
   ['dik', 'yan', 'ters', 'ustYok', 'zemin'].forEach(function (f) { it[f] = !!it[f]; });
   it.adrUn = str(it.adrUn, 8).replace(/\D/g, '').slice(0, 4); it.adrCls = ADR_CLS.indexOf(str(it.adrCls, 4)) >= 0 ? str(it.adrCls, 4) : '';
   return it;
@@ -88,6 +99,7 @@ function tripOf() { if (!ST.model.trip || typeof ST.model.trip !== 'object') ST.
 // Dorse kaydını eksiksiz ve güvenli hâle getirir (plandan, kayıtlı dorse tipinden, yedekten ya da koddan gelen). Fazladan alanlar (id, updated) korunur.
 function fixTruck(src) {
   var t = defTruck(), o = (src && typeof src === 'object') ? src : {}, k;
+  if (o.tente === undefined || o.tente === null) o.tente = !(num(o.doorW) > 0 || num(o.doorH) > 0);   // eski kayıt: kapı ölçüsü yazılıysa kapalı kasadır
   for (k in t) if (o[k] === undefined || o[k] === null) o[k] = t[k];
   // Dışarıdan gelen ya da bozuk kayıtta ekranda NaN / [object] görünmesin, saçma büyük sayılar taşmaya yol açmasın
   for (k in t) {
@@ -95,7 +107,7 @@ function fixTruck(src) {
     else if (typeof t[k] === 'boolean') o[k] = !!o[k];
     else o[k] = str(o[k], 80);
   }
-  o.kademe = Math.min(5, Math.round(o.kademe));
+  o.kademe = Math.min(5, Math.round(o.kademe)); o.cadir = Math.min(12, Math.round(o.cadir)); o.destek = o.destek === 1 ? 1 : 2;
   return o;
 }
 // Firma bilgisi bu cihazda tutulur, her raporda çıkar: { name, info (adres / telefon), logo (resim, data URL) }

@@ -8,7 +8,7 @@ import { dirname, join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 let pw; try { pw = require('playwright'); } catch (e) { pw = createRequire('/')('playwright'); }
-const { check } = require('./denetle.cjs');
+const { check, sabitDenet, dorse, koseler, dokme, DENEME } = require('./denetle.cjs');
 const kok = join(dirname(fileURLToPath(import.meta.url)), '..'), CEK = process.env.EKRAN_RESIM || '';
 if (CEK) mkdirSync(CEK, { recursive: true });
 
@@ -56,12 +56,20 @@ class Ekran {
   kat(id) { return this.p.evaluate((i) => { document.getElementById(i).open = true; }, id); }
   async bekleHesap() { await this.p.waitForFunction(() => !window.__tir.ST.plan.busy, null, { timeout: 30000 }); }
   async resim(ad) { if (CEK) await this.p.screenshot({ path: join(CEK, this.ad + '-' + ad + '.png') }); }
+  // Örnek yüklerden birini (denetle.cjs, DENEME) açık plana koyar
+  async yukle(ad) {
+    await this.p.evaluate(([D, ad]) => {
+      const M = window.__tir.ST.model, bos = { code: '', name: '', firm: '', note: '', adrUn: '', adrCls: '' }; M.name = ad; M.sample = false; Object.keys(M.truck).forEach((k) => { if (D.truck[k] !== undefined) M.truck[k] = D.truck[k]; });
+      M.stops = D.stops.map((s, i) => ({ code: '', c: i, ...s })); M.items = D.items.map((x) => ({ ...bos, ...x })); M.rules = { ...D.rules }; window.__tir.recalc(); window.__tir.renderAll();
+    }, [JSON.parse(JSON.stringify(DENEME[ad])), ad]);
+    await this.bekleHesap();
+  }
   async mal(o, ek = {}) {
     if (ek.durak !== undefined) await this.p.evaluate((i) => { const s = window.__tir.ST.model.stops[i]; document.querySelector('[data-act="addItem"][data-stop="' + s.id + '"]').click(); }, ek.durak);
     else if (!ek.acik) await this.bas0('[data-act="addItemNew"]');
     if (o.tur) await this.bas('[data-act="itKind"][data-k="' + o.tur + '"]');
     if (o.sekil) await this.bas('[data-act="itShape"][data-k="' + o.sekil + '"]');
-    for (const [k, v] of Object.entries({ code: o.kod, name: o.ad, firm: o.firma, l: o.l, w: o.w, h: o.h, qty: o.adet, kg: o.kg, pay: o.pay })) if (v !== undefined) await this.yaz('#f-' + k, v);
+    for (const [k, v] of Object.entries({ code: o.kod, name: o.ad, firm: o.firma, l: o.l, w: o.w, h: o.h, qty: o.adet, kg: o.kg, pay: o.pay, cik: o.cik })) if (v !== undefined) await this.yaz('#f-' + k, v);
     if (o.yeniDurak !== undefined) { await this.yaz('#f-nsn', o.yeniDurak); }
     if (!ek.birak) { await this.bas('[data-act="' + (ek.tekrar ? 'itSaveMore' : 'itSave') + '"]'); await this.bekleHesap(); }
   }
@@ -71,13 +79,12 @@ class Ekran {
     const d = await this.p.evaluate(() => {
       const { ST, check } = window.__tir, el = {};
       document.querySelectorAll('#sheet-mallar .good').forEach((g) => { const b = g.querySelector('.sw'), id = b.getAttribute('data-id'); el[id] = { renk: b.style.getPropertyValue('--c').trim(), no: (b.querySelector('.no') || {}).textContent || '', q: g.querySelector('.g-q b').textContent }; });
-      return { model: JSON.parse(JSON.stringify(ST.model)), plan: JSON.parse(JSON.stringify(ST.plan)), cizim: ST.viewer.drawn(), gizli: Object.keys(ST.ui.hidden), upTo: ST.ui.upTo, ozet: check(), liste: el, serit: document.getElementById('line').innerText };
+      return { model: JSON.parse(JSON.stringify(ST.model)), plan: JSON.parse(JSON.stringify(ST.plan)), cizim: ST.viewer.drawn(), gizli: Object.keys(ST.ui.hidden), upTo: ST.ui.upTo, ozet: check(), liste: el, serit: document.getElementById('line').innerText, sab: JSON.parse(JSON.stringify(window.__tir.sabit())) };
     });
     const yaz = (s) => this.hata.push(nerede + ': ' + s), hex = (c) => '#' + c.map((v) => ('0' + Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16)).slice(-2)).join('');
     this.n++;
     if (d.ozet.err) yaz('program listeyle 3B\'yi tutmuyor görüyor ' + JSON.stringify(d.ozet));
-    const yuv = d.cizim.blocks.filter((b) => b.rnd !== null), yn = yuv.reduce((a, b) => a + b.n, 0), kenar = yn > 800 ? 0 : yn > 400 ? 8 : yn > 150 ? 12 : 18;
-    const kose = d.cizim.blocks.reduce((a, b) => a + (b.rnd !== null && kenar ? b.n * 12 * kenar : 36), 0);
+    const kose = koseler(d.cizim.blocks);
     if (d.cizim.verts !== kose) yaz('ekran kartında ' + d.cizim.verts + ' köşe var, ' + d.cizim.blocks.length + ' blok için ' + kose + ' olmalı');
     for (const it of d.model.items) {
       if (d.gizli.includes(it.stop)) continue;
@@ -89,16 +96,17 @@ class Ekran {
       if (!d.upTo && n !== Math.floor(it.qty)) yaz(it.name + ': listede ' + it.qty + ', 3B\'de ' + n);
       const p = Math.max(0, it.pay || 0), m = [it.l + p, it.w + p, it.h + p].sort((a, b) => a - b);
       for (const b of B) {
-        if ((b.rnd !== null) !== (it.shape === 'silindir')) yaz(it.name + ' yanlış şekilde çizilmiş');
-        const u = [b.dx / b.nx, b.dy / b.ny, b.dz / b.nz].sort((a, c) => a - c), tol = d.model.truck.tol || 0;
+        if ((b.rnd !== null) !== (it.shape === 'silindir' || dokme(it)) || !!b.rl !== dokme(it) || (b.rl && b.rl.length !== 2 * b.n) || (b.tur || '') !== (dokme(it) ? (it.shape === 'paket' ? 'paket' : 'rolik') : it.kind === 'rolik' ? 'paletli' : it.kind === 'cuval' ? 'cuval' : '')) yaz(it.name + ' yanlış şekilde çizilmiş');
+        const u = (b.rl ? [b.dx, b.D, b.D] : [b.dx / b.nx, b.dy / b.ny, b.dz / b.nz]).sort((a, c) => a - c), tol = d.model.truck.tol || 0;
         if (m.some((v, i) => u[i] > v + 0.05 || u[i] < v - tol - 0.05)) yaz(it.name + ' parça ölçüsü farklı: ' + u.map((x) => x.toFixed(1)) + ' / ' + m);
         if (hex(b.col) !== L.renk) yaz(it.name + ' rengi listede ' + L.renk + ', 3B\'de ' + hex(b.col));
       }
       const ad = B.filter((b) => !b.out).map((b) => b.label).sort((a, b) => a - b);
       if (ad.length && !d.upTo) { const w = ad.length === 1 ? String(ad[0]) : ad[0] + (ad[ad.length - 1] - ad[0] + 1 === ad.length ? '–' : '…') + ad[ad.length - 1]; if (L.no !== w) yaz(it.name + ' adım no listede "' + L.no + '", 3B\'de "' + w + '"'); }
     }
-    const T = d.model.truck, t = { L: T.L - T.gapF - T.gapR, W: T.W - 2 * T.gapS, H: T.H + T.kademe * T.kademeCm - T.gapT, side: T.side, doorW: T.doorW, doorH: T.doorH };
-    check({ truck: t, stops: d.model.stops, items: d.model.items }, d.plan.blocks, d.plan.unplaced, { order: o.sira === undefined ? !d.plan.manual : o.sira, turned: d.plan.manual }).forEach((e) => yaz(e));
+    const t = dorse(d.model.truck);
+    check({ truck: t, stops: d.model.stops, items: d.model.items }, d.plan.blocks, d.plan.unplaced, { order: o.sira === undefined ? !d.plan.manual : o.sira, turned: d.plan.manual, done: d.plan.done, fresh: {} }).forEach((e) => yaz(e));
+    if (d.sab) sabitDenet({ truck: t, stops: d.model.stops, items: d.model.items }, d.plan.blocks, d.sab, d.plan.done).forEach((e) => yaz('sabitleme: ' + e));
     if (o.serit && !o.serit.test(d.serit)) yaz('3B altındaki satır beklenen gibi değil: "' + d.serit + '"');
     await this.resim(nerede.replace(/[^a-z0-9ğüşıöç]+/gi, '-'));
     return d;
@@ -269,8 +277,8 @@ const SENARYO = {
     await e.ac(); await e.p.evaluate(() => { window.CompressionStream = undefined; }); l = await link(); e.ol(/#p=0/.test(l.url), 'düz bağlantı'); await e.ac(TEL, null, false, l.url); await e.p.waitForFunction(() => /Plan açıldı/.test(document.getElementById('toast').textContent)); await e.bir('sıkıştırmasız plan');
     // her alan taşınıyor mu: yeni alan eklenip bağlantıya yazılmazsa burada yakalanır
     const alan = await e.p.evaluate(() => { const m = __tir.ST.model, o = {}; m.items.forEach((i) => Object.keys(i).forEach((k) => { o[k] = 1; })); return [Object.keys(o).sort().join(), Object.keys(m.truck).sort().join(), Object.keys(m.trip).sort().join()]; });
-    e.ol(alan[0] === 'adrCls,adrUn,code,dik,firm,h,id,kat,kg,kind,l,name,note,pay,qty,shape,stop,ters,ustKg,ustYok,w,yan,yanMax,yon,zemin', 'mal alanları değişmiş, bağlantıya da ekleyin (src/app/16b-paylas.js): ' + alan[0]);
-    e.ol(alan[1] === 'H,L,W,ax,axMax,axOn,doorH,doorW,gapF,gapR,gapS,gapT,gross,kademe,kademeCm,kp,kpMax,lashOn,mu,name,side,stf,tare,tol,trTare' && alan[2] === 'dplaka,karne,muhur,plaka,sefer,surucu,tarih,tel', 'dorse ya da sefer alanları değişmiş, bağlantıya da ekleyin: ' + alan[1] + ' | ' + alan[2]);
+    e.ol(alan[0] === 'adrCls,adrUn,cik,code,dik,firm,h,id,kat,kg,kind,l,name,note,pay,qty,shape,stop,ters,ustKg,ustYok,w,yan,yanMax,yon,zemin', 'mal alanları değişmiş, bağlantıya da ekleyin (src/app/16b-paylas.js): ' + alan[0]);
+    e.ol(alan[1] === 'H,L,W,ax,axMax,axOn,baba,cadir,destek,direk,doorH,doorW,gapF,gapR,gapS,gapT,gross,kademe,kademeCm,kapak,kp,kpMax,lashOn,mu,name,rolH,side,stf,tare,tente,tol,trTare' && alan[2] === 'dplaka,karne,muhur,plaka,sefer,surucu,tarih,tel', 'dorse ya da sefer alanları değişmiş, bağlantıya da ekleyin: ' + alan[1] + ' | ' + alan[2]);
   },
 
   // Karekod çizimi: her boyda örnek, uygulamadaki okuyucuyla geri okunur
@@ -510,6 +518,102 @@ const SENARYO = {
     const satir = ['Mal kodu\tMal adı\tFirma\tBoy\tEn\tYükseklik\tAdet\tKg\tDurak']; let s = 7; const r = (a, b) => { s = (s * 1103515245 + 12345) & 0x7fffffff; return a + s % (b - a + 1); }; for (let i = 0; i < 70; i++) satir.push(['K-' + i, 'Mal ' + i, 'Firma ' + r(1, 9), r(30, 70), r(25, 50), r(20, 50), r(2, 14), r(3, 20), 'Durak ' + r(1, 6)].join('\t'));
     await e.ac(); await e.bas('[data-act="import"]'); await e.bas('[data-act="sampleNew"]'); await e.yaz('#impText', satir.join('\n')); await e.bas('[data-act="impParse"]'); await e.bas('[data-act="impApply"]'); await e.bir('70 kalem');
     await e.mal(YENI, { durak: 2 }); await e.bir('70 kalemden sonra bir mal'); await e.p.evaluate(() => { __tir.setStep(1); document.querySelector('[data-act="done"]').click(); __tir.setStep(0); }); await e.mal({ ...YENI, kod: 'YNI-2', ad: 'Sonradan gelen' }, { durak: 0 }); await e.bir('büyük listede yükleme başlamışken ekleme', { sira: false });
+  },
+
+  // Kumaş topu (tek, paket, paletli), çuval ve demir formdan eklenir: ölçü alanları türe göre değişir, 3B'de rolikler tek tek görünür
+  async rolikEkle(e) {
+    await e.ac(); await e.bas('text=Kendi yükümü gir'); const alan = () => e.p.evaluate(() => ['f-l', 'f-w', 'f-h', 'f-cik'].filter((k) => document.getElementById(k)).join());
+    const ekle = async (o, alanlar, hesap, ek = {}) => {
+      await e.mal(o, { birak: true, ...ek }); e.ol(await alan() === alanlar, o.ad + ' formundaki ölçüler: ' + await alan()); await e.p.waitForFunction((r) => new RegExp(r).test(document.getElementById('f-calc').textContent), hesap, { timeout: 4000 }).catch(() => {});
+      const y = await e.p.textContent('#f-calc'); e.ol(new RegExp(hesap).test(y), o.ad + ' hesabı: ' + y); await e.bas('[data-act="itSave"]'); return e.bir(o.ad + ' eklendi', { serit: /hepsi tırda/ });
+    };
+    await ekle({ tur: 'demir', ad: 'Kutu profil', l: 600, w: 20, h: 20, adet: 12, kg: 150, cik: 5 }, 'f-l,f-w,f-h,f-cik', '12 yan yana', { acik: await e.p.locator('#f-qty').count() > 0 });
+    let d = await e.bir('demir yerde'); e.ol(d.plan.blocks.length === 1 && d.plan.blocks[0].nz === 1 && d.plan.blocks[0].ny === 12, 'demir yere yan yana serilmedi: ' + JSON.stringify(d.plan.blocks.map((b) => [b.nx, b.ny, b.nz])));
+    await ekle({ tur: 'palet', ad: 'Paletli mal', l: 120, w: 80, h: 100, adet: 8, kg: 250 }, 'f-l,f-w,f-h', '2 kat'); d = await e.bir('palet demirin üstünde'); e.ol(d.plan.blocks.some((b) => b.z === 20) && d.sab.takoz.some((t) => t.tur === 'altlik' && t.dz === 5), 'palet demirin üstüne konmadı ya da çıkıntı için altlık yok');
+    await ekle({ tur: 'rolik', sekil: 'tek', ad: 'Kumaş topu', kod: 'TOP-28', l: 160, w: 28, adet: 60, kg: 30 }, 'f-l,f-w', 'Birbirinin arasına oturtunca 160 cm boya \\d+ rolik sığar');
+    await ekle({ tur: 'rolik', sekil: 'paket', ad: 'Streçli top', l: 150, w: 45, adet: 10, kg: 60 }, 'f-l,f-w', '\\d+ paket sığar');
+    await ekle({ tur: 'rolik', sekil: 'paletli', ad: 'Paletli top', l: 160, w: 120, h: 130, adet: 4, kg: 600 }, 'f-l,f-w,f-h', '2 yan yana × 2 kat = 4 palet');
+    await ekle({ tur: 'cuval', ad: 'Kırpıntı', l: 90, w: 60, h: 40, adet: 20, kg: 25 }, 'f-l,f-w,f-h', '\\d+ çuval'); await e.resim('hepsi');
+    d = await e.bir('altı tür bir arada'); e.ol(d.model.items.map((i) => i.kind + ':' + i.shape).join() === 'demir:uzun,palet:kutu,rolik:tek,rolik:paket,rolik:paletli,cuval:kutu', d.model.items.map((i) => i.kind + ':' + i.shape).join()); e.ol(d.model.items[2].h === 28 && d.model.items[0].cik === 5, 'çap ya da çıkıntı yazılmadı');
+    const l = await e.p.evaluate(() => [...document.querySelectorAll('#sheet-mallar .good')].map((g) => g.innerText).join('\n')); e.ol(/160 cm, çap 28 cm/.test(l) && /ucunda 5 cm çıkıntı/.test(l) && /10\s*paket/.test(l) && /20\s*çuval/.test(l), 'liste yazıları: ' + l);
+    // tekten pakete, paketten palete geçince ölçü alanları değişir; başka türe dönünce koli olur
+    await e.bas('.g-main >> nth=2'); await e.bas('[data-act="itShape"][data-k="paletli"]'); e.ol(await alan() === 'f-l,f-w,f-h', 'paletliye geçince yükseklik sorulmuyor'); await e.yaz('#f-w', 100); await e.yaz('#f-h', 120); await e.yaz('#f-qty', 3); await e.bas('[data-act="itSave"]'); d = await e.bir('top paletli yapıldı'); e.ol(d.model.items[2].shape === 'paletli' && d.model.items[2].h === 120, 'biçim değişmedi');
+    await e.bas('.g-main >> nth=2'); await e.bas('[data-act="itKind"][data-k="koli"]'); await e.bas('[data-act="itSave"]'); d = await e.bir('rolik koliye çevrildi'); e.ol(d.model.items[2].shape === 'kutu' && d.model.items[2].kind === 'koli', 'koliye dönmedi: ' + d.model.items[2].shape);
+  },
+
+  // Sabitleme bölümü: satırlar hesabın aynısıdır, dokununca yalnız o parçalar 3B'de kalır ve kabinden kaç cm olduğu yazar; adıma göre konmuş olanlar görünür
+  async sabitleme(e) {
+    const TUR = ['direk', 'girgir', 'stanga', 'takoz', 'altlik'], ciz = () => e.p.evaluate(() => { __tir.ST.viewer.render(); return __tir.ST.viewer.sabitler(); });
+    const say = (S, up) => { const n = {}, var_mi = (s) => !up || s <= up, ekle = (t) => { n[t] = (n[t] || 0) + 1; }; S.direk.forEach((q) => var_mi(q.once) && ekle('direk')); S.girgir.forEach((q) => var_mi(q.sonra) && ekle('girgir')); S.stanga.forEach((q) => var_mi(q.once || q.sonra) && ekle('stanga')); S.takoz.forEach((q) => var_mi(q.once) && ekle(q.tur)); return n; }, ayni = (a, b) => TUR.every((t) => (a[t] || 0) === (b[t] || 0));
+    for (const ad of Object.keys(DENEME)) {
+      await e.ac(ad === 'karisik' ? PC : TEL); await e.yukle(ad); const d = await e.bir(ad, { serit: /hepsi tırda/ }), S = d.sab, hep = say(S); await e.bas('[data-tab="sabit"]'); let c = await ciz(); e.ol(ayni(c.n, hep) && c.cati, ad + ' 3B: ' + JSON.stringify(c.n) + ' / ' + JSON.stringify(hep)); await e.resim(ad);
+      const R = await e.p.evaluate(() => [...document.querySelectorAll('.sbr')].map((r) => ({ k: r.getAttribute('data-k'), n: +r.querySelector('.n').textContent.replace(/\D/g, ''), y: r.innerText }))), top = {}; R.forEach((r) => { const t = r.k.split('-')[1]; top[t] = (top[t] || 0) + r.n; }); e.ol(ayni(top, hep), ad + ' satırların toplamı ' + JSON.stringify(top) + ' / ' + JSON.stringify(hep)); e.ol(!/undefined|NaN|\[object/.test(R.map((r) => r.y).join()), 'bozuk yazı');
+      for (const r of R) {
+        await e.bas0('.sbr[data-k="' + r.k + '"]'); c = await ciz(); const t = r.k.split('-')[1], up = await e.p.evaluate(() => __tir.ST.ui.upTo); e.ol(c.on && Object.keys(c.n).join() === t && c.n[t] === r.n && up === parseInt(r.k, 10), ad + ' ' + r.k + ' öne çıkmadı ' + JSON.stringify(c.n));
+        if (!/takoz|altlik/.test(t)) { const y = [...new Set((r.y.match(/kabinden ([\d., ve]+) cm/) || ['', ''])[1].split(/, | ve /))].sort().join(); e.ol(y && [...new Set(c.uzak.map((x) => String(x).replace(/[^\d.,]/g, '')))].sort().join() === y, ad + ' ' + r.k + ' uzaklık 3B\'de ' + JSON.stringify(c.uzak) + ', satırda ' + y); }
+      }
+      await e.resim(ad + '-satir'); await e.bas0('[data-act="sabAll"]'); c = await ciz(); e.ol(ayni(c.n, hep) && !c.on, ad + ' "Hepsi" geri getirmedi');
+      for (const k of [1, Math.ceil(d.plan.blocks.length / 2)]) { await e.p.evaluate((i) => { document.querySelector('[data-tab="yukleme"]').click(); __tir.setStep(i); }, k); c = await ciz(); e.ol(ayni(c.n, say(S, k)), ad + ' adım ' + k + ': ' + JSON.stringify(c.n) + ' / ' + JSON.stringify(say(S, k))); } await e.p.evaluate(() => __tir.setStep(0));
+    }
+    // dorse ayarı değişince yeniden hesaplanır: tek direk yetsin, çadır demiri kaydedilsin, kapalı kasada direk olmaz
+    await e.yukle('karisik'); let d = await e.bir('iki direk'); const iki = d.sab.direk.length; await e.bas('[data-tab="dorse"]'); await e.kat('fCadir'); await e.bas('[data-act="destek"][data-k="1"]'); d = await e.bir('tek direk'); e.ol(d.sab.direk.length < iki && d.sab.direk.length > 0, 'direk sayısı ' + iki + ' → ' + d.sab.direk.length);
+    await e.bas('#fCadir [data-act="truckToggle"][data-k="tente"]'); d = await e.bir('kapalı kasa'); e.ol(!d.model.truck.tente && !d.sab.direk.length && d.sab.girgir.length > 0, 'kapalı kasada direk var'); await e.bas('[data-tab="sabit"]'); e.ol(!(await ciz()).cati && !/Direk,/.test(await e.p.textContent('#sheet-sabit')), 'kapalı kasada çadır iskeleti ya da direk satırı var');
+    // "3B'de göster" kapanınca parçalar gider, açılınca gelir; rolik ve demir yokken bölüm bunu söyler
+    await e.bas('[data-act="sabGoster"]'); e.ol(!Object.keys((await ciz()).n).length, 'kapatınca parçalar duruyor'); await e.bas('[data-act="sabGoster"]'); e.ol((await ciz()).n.girgir > 0, 'açınca parçalar gelmedi');
+    await e.p.evaluate(() => { const m = __tir.ST.model; m.items = [Object.assign(m.items[0], { kind: 'koli', shape: 'kutu', l: 60, w: 40, h: 40, qty: 2 })]; __tir.recalc(); __tir.renderAll(); }); await e.bir('iki koli'); e.ol(/Konacak bir şey çıkmadı/.test(await e.p.textContent('#sheet-sabit')), 'boş yazısı yok');
+  },
+
+  // Rolik elle taşınmaz, kutu taşınınca rolikler yeniden oturur; yüklenmiş rolik yerinden oynamaz
+  async rolikElle(e) {
+    const iz = (d, f) => d.plan.blocks.filter(f || (() => true)).map((b) => [b.item, b.x, b.y, b.z, b.n, b.rl || 0].join()).sort().join('\n'), adim = (d, f) => d.plan.blocks.filter(f).map((b) => b.step).sort((a, b) => a - b);
+    await e.ac(PC); await e.yukle('paletli'); let d = await e.bir('başlangıç'); const once = d, rol = adim(d, (b) => b.rl), kutu = adim(d, (b) => !b.rl); e.ol(rol.length > 1 && kutu.length > 0, 'deneme yükü beklendiği gibi değil');
+    await e.p.evaluate((k) => { document.querySelector('[data-tab="yukleme"]').click(); __tir.setStep(k); }, rol[0]); let y = await e.p.innerText('#sheet-yukleme'); e.ol(/elle taşınmaz/.test(y) && !await e.p.locator('[data-act="slide"],[data-act="cut"],[data-act="rotate"]').count(), 'rolik adımında taşıma düğmesi var'); await e.resim('rolik-adimi');
+    // son palet kapıya doğru kaydırılır: yanındaki rolikler yeni duruma göre baştan yığılır, geri alınca eskisi gelir
+    await e.p.evaluate((k) => __tir.setStep(k), kutu[kutu.length - 1]); await e.bas0('[data-act="slide"][data-d="1,0"]'); d = await e.bir('palet kaydı', { sira: false }); e.ol(d.plan.manual && iz(d) !== iz(once), 'palet kaymadı'); await e.resim('palet-kaydi');
+    await e.p.evaluate(() => { const b = document.querySelector('[data-act="undo"]'); b.click(); }); d = await e.bir('geri alındı', { sira: false }); e.ol(iz(d) === iz(once), 'geri alınca eski düzen gelmedi');
+    // ilk adımlar yüklenir (içinde rolik de var), sonra adet değişir ve yeni mal gelir: yüklenmiş olanlar yerinde kalır
+    const son = rol[1]; await e.p.evaluate((n) => { for (let i = 1; i <= n; i++) { __tir.setStep(i); document.querySelector('[data-act="done"]').click(); } __tir.setStep(0); }, son); d = await e.bir('yarısı yüklendi', { sira: false }); const yuklu = (x) => iz(x, (b) => x.plan.done[b.id]), ilk = yuklu(d); e.ol(Object.keys(d.plan.done).length === son, 'yüklenen adım sayısı ' + Object.keys(d.plan.done).length);
+    await e.bas('[data-tab="mallar"]'); await e.mal({ tur: 'rolik', sekil: 'tek', ad: 'Sonradan gelen top', l: 170, w: 22, adet: 25, kg: 20 }, { durak: 0 }); d = await e.bir('sonradan rolik geldi', { sira: false }); e.ol(yuklu(d) === ilk, 'yüklenmiş mal oynadı'); e.ol(d.plan.blocks.filter((b) => b.item === d.model.items[3].id).reduce((a, b) => a + b.n, 0) === 25, 'yeni rolik konmadı'); await e.resim('sonradan');
+    await e.p.evaluate(() => { const m = __tir.ST.model; document.querySelectorAll('.g-main')[1].click(); }); await e.yaz('#f-qty', 20); await e.bas('[data-act="itSave"]'); d = await e.bir('adet azaldı', { sira: false }); e.ol(yuklu(d) === ilk || d.plan.blocks.filter((b) => b.item === d.model.items[1].id).reduce((a, b) => a + b.n, 0) === 20, 'azalan adet tutmuyor');
+    // yeniden hesaplat: yüklenmişler yine yerinde
+    await e.p.reload(); await e.p.waitForFunction(() => window.__tir && __tir.ST.plan && __tir.ST.model.name === 'paletli'); const g = await e.bir('yenilenince', { sira: false }); e.ol(iz(g) === iz(d) && JSON.stringify(g.plan.done) === JSON.stringify(d.plan.done), 'yenilenince düzen değişti');
+  },
+
+  // Rolikli plan bağlantıyla, karekodla, plan koduyla, Excel'le, kayıtla ve yedekle gidip gelir
+  async rolikGider(e) {
+    const fark = (a, b, ne) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; e.ol(a === b, ne + ': …' + a.slice(Math.max(0, i - 40), i + 80) + '… → …' + b.slice(Math.max(0, i - 40), i + 80)); }, oz = (d) => { const no = (id, l) => l.findIndex((x) => x.id === id), m = d.model, s = (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((a) => [a, v[a]])) : v); return JSON.stringify({ dorse: m.truck, kural: m.rules, durak: m.stops.map((x) => [x.name, x.code]), mal: m.items.map((x) => ({ ...x, id: 0, stop: no(x.stop, m.stops) })), blok: d.plan.blocks.map((b) => ({ ...b, id: d.plan.done[b.id] ? 'yüklendi' : 0, item: no(b.item, m.items) })), sab: { ...d.sab, stanga: d.sab.stanga.map((q) => ({ ...q, kim: no(q.kim, m.items) })) }, elle: !!d.plan.manual }, s); };
+    const link = () => e.p.evaluate(() => __tir.link().then((r) => ({ url: r.url, v: r.kare && r.kare.v }))), geldi = (ad) => e.p.waitForFunction((a) => window.__tir && __tir.ST.plan && __tir.ST.model.name === a, ad);
+    for (const ad of Object.keys(DENEME)) {
+      await e.ac(); await e.yukle(ad); let d = await e.bir(ad + ' gönderilecek'), l = await link(), kod = await e.p.evaluate(() => __tir.code()); e.ol(l.url.length < 500 && l.v > 0 && l.v < 15, ad + ' bağlantısı ' + l.url.length + ' karakter, karekod ' + l.v);
+      await e.ac(TEL, null, false, l.url); await geldi(ad); fark(oz(d), oz(await e.bir(ad + ' bağlantıyla geldi')), ad + ' bağlantıyla aynı gelmedi');
+      await e.ac(); await e.bas('[data-act="records"]'); await e.kat('kAkt'); await e.bas('[data-act="pasteCode"]'); await e.yaz('#askIn', kod); await e.bas('[data-act="confirmOk"]'); await geldi(ad); fark(oz(d), oz(await e.bir(ad + ' kodla geldi')), ad + ' plan koduyla aynı gelmedi');
+      // yarısı yüklenmiş: roliklerin yeri tek tek yazılır
+      await e.p.evaluate(() => { const n = Math.ceil(__tir.ST.plan.blocks.length / 2); for (let i = 1; i <= n; i++) { __tir.setStep(i); document.querySelector('[data-act="done"]').click(); } __tir.setStep(0); }); d = await e.bir(ad + ' yarısı yüklü', { sira: false }); l = await link(); await e.ac(TEL, null, false, l.url); await geldi(ad); fark(oz(d), oz(await e.bir(ad + ' yarısı yüklü geldi', { sira: false })), ad + ' yarısı yüklü plan aynı gelmedi');
+      // kaydet, sil baştan aç; yedekle, boş telefona yükle
+      await e.bas('[data-act="save"]'); const yedek = await e.p.evaluate(() => __tir.Store.list('plans').length); e.ol(yedek === 1, 'kaydedilmedi'); await e.p.reload(); await geldi(ad); fark(oz(d), oz(await e.bir(ad + ' kayıttan', { sira: false })), ad + ' kayıttan aynı gelmedi');
+    }
+    // Excel: tür, biçim, çap ve çıkıntı da gider; "Sabitleme" sayfası da vardır
+    for (const ad of Object.keys(DENEME)) {
+      await e.ac(PC); await e.yukle(ad); const d = await e.bir(ad + ' Excel\'e'); await e.bas('[data-act="report"]'); const [f] = await Promise.all([e.p.waitForEvent('download', { timeout: 30000 }), e.bas('.dlg [data-act="repXlsx"]')]), dosya = readFileSync(await f.path()); e.ol(await e.p.evaluate(() => __tir.ST.model.items.length) === d.model.items.length, 'rapor listeyi değiştirdi');
+      await e.ac(); await e.bas('[data-act="import"]'); await e.bas('[data-act="sampleNew"]'); await e.p.setInputFiles('#fileIn', { name: 'liste.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: dosya }); await e.p.waitForSelector('#impPrev', { timeout: 20000 }); await e.bas('[data-act="impApply"]'); const g = await e.bir(ad + ' Excel\'den');
+      const sade = (m) => m.stops.flatMap((s) => m.items.filter((i) => i.stop === s.id).map((i) => [i.name, i.kind, i.shape, i.l, i.w, i.h, i.qty, i.kg, i.cik, s.name].join('|'))).join('\n'); e.ol(sade(d.model) === sade(g.model), ad + ' Excel gidiş dönüşü:\n' + sade(d.model) + '\n→\n' + sade(g.model));
+    }
+    // elle yazılmış liste: rolik çapla, çuval ve demir türüyle; tür yazmıyorsa çapı olan mal roliktir
+    await e.ac(); await e.bas('[data-act="import"]'); await e.bas('[data-act="sampleNew"]'); await e.yaz('#impText', 'Mal\tTür\tBoy\tEn\tYükseklik\tÇap\tÇıkıntı\tAdet\tKg\nKumaş\tRolik\t160\t\t\t28\t\t40\t30\nStreçli\tRolik paketi\t150\t\t\t45\t\t6\t60\nPaletli top\tPaletli rolik\t160\t120\t130\t\t\t2\t600\nTürsüz top\t\t170\t\t\t22\t\t10\t20\nKırpıntı\tÇuval\t90\t60\t40\t\t\t12\t25\nProfil\tDemir\t600\t20\t30\t\t5\t8\t100\nBoru\tBoru\t300\t20\t20\t\t\t4\t40');
+    await e.bas('[data-act="impParse"]'); e.ol(/Rolik 160 × Ø28|160 cm, çap 28/.test(await e.p.textContent('#impPrev')), 'önizleme: ' + await e.p.textContent('#impPrev')); await e.bas('[data-act="impApply"]'); const d = await e.bir('elle yazılmış liste');
+    const oku = d.model.items.map((i) => [i.name, i.kind, i.shape, i.l, i.w, i.h, i.cik].join(' ')).join(' | '); e.ol(oku === 'Kumaş rolik tek 160 28 28 0 | Streçli rolik paket 150 45 45 0 | Paletli top rolik paletli 160 120 130 0 | Türsüz top rolik tek 170 22 22 0 | Kırpıntı cuval kutu 90 60 40 0 | Profil demir uzun 600 20 30 5 | Boru diger kutu 300 20 20 0', oku);
+  },
+
+  // Yükleme raporu: her adımın altında sabitleme işi üç dilde de yazar
+  async rolikRapor(e) {
+    await e.ac(PC); await e.yukle('demirli'); const S = (await e.bir('rapor')).sab; await e.bas('[data-act="report"]'); const AD = { tr: ['direk', 'gırgır', 'ştanga', 'takoz'], en: ['board', 'strap', 'load bar', 'block'], ru: ['стоек', 'ремн', 'штанг', 'подклад'] };
+    for (const dil of ['tr', 'en', 'ru']) {
+      await e.bas('[data-act="repLang"][data-k="' + dil + '"]'); await e.p.waitForFunction(() => { const r = __tir.rep(); return r && r.jpgs && !document.getElementById('repBtn').disabled; }, null, { timeout: 30000 });
+      const D = await e.p.evaluate((d) => { const R = __tir.reportData(null, d); return { say: R.sabitSay, adim: R.steps.map((s) => [s.once, s.sonra]), uyari: R.alerts, sayfa: __tir.rep().jpgs.length }; }, dil), y = JSON.stringify(D.adim).toLowerCase() + JSON.stringify(D.say).toLowerCase();
+      e.ol(D.sayfa >= 3, dil + ' raporu ' + D.sayfa + ' sayfa'); e.ol(!/undefined|nan[^a-z]|\[object/i.test(y), dil + ' raporunda bozuk yazı'); AD[dil].forEach((a) => e.ol(y.includes(a), dil + ' raporunda "' + a + '" yok: ' + JSON.stringify(D.say))); e.ol(JSON.stringify(D.say).includes(String(S.direk.length)), dil + ' raporunda direk sayısı yok');
+      if (CEK) { const j = await e.p.evaluate(() => __tir.rep().jpgs.map((x) => x.url)); j.forEach((u, i) => writeFileSync(join(CEK, 'rolikrapor-' + dil + '-' + (i + 1) + '.jpg'), Buffer.from(u.split(',')[1], 'base64'))); }
+    }
+    const [f] = await Promise.all([e.p.waitForEvent('download'), e.bas('[data-act="repPdf"]')]); e.ol(readFileSync(await f.path()).subarray(0, 5).toString() === '%PDF-', 'PDF değil');
   },
 
   async rapor(e) {

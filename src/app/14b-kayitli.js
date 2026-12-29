@@ -87,7 +87,7 @@ function itemFill(t) {
   ITEM_F.forEach(function (k) { if (k !== 'code' || n.code) d[k] = n[k]; });
   IT.touched = true;
 }
-function tplSpec(t) { return [KINDS[t.kind] ? KINDS[t.kind].t + ' ' + sizeText(t) : sizeText(t)].concat(num(t.kg) > 0 ? [n1(num(t.kg)) + ' kg'] : []).join(', '); }
+function tplSpec(t) { return [KINDS[t.kind] ? turAdi(t) + ' ' + sizeText(t) : sizeText(t)].concat(num(t.kg) > 0 ? [n1(num(t.kg)) + ' kg'] : []).join(', '); }
 function bookListHtml() {
   var list = Store.list('templates'), words = fold(BQ).split(/\s+/).filter(Boolean);
   if (!list.length) return '<div class="empty-st"><b>Henüz kayıtlı mal yok</b><p>Bir mala kod yazıp eklediğinizde ölçüleriyle birlikte buraya kaydedilir. Kodsuz malı da eklerken "Kayıtlı mallara ekle" ile kaydedebilirsiniz.</p></div>';
@@ -124,13 +124,13 @@ function unpackCode(pre, text) {
     return JSON.parse(new TextDecoder().decode(a));
   } catch (e) { return null; }
 }
-var TPL_KIND = ['koli', 'palet', 'diger', 'ozel'], TPL_YON = ['auto', 'dik', 'yan'], TPL_SHAPE = ['kutu', 'uzun', 'silindir'];
+var TPL_KIND = ['koli', 'palet', 'diger', 'ozel', 'rolik', 'cuval', 'demir'], TPL_YON = ['auto', 'dik', 'yan'], TPL_SHAPE = ['kutu', 'uzun', 'silindir', 'tek', 'paket', 'paletli'];   // yeni ad hep SONA
 function tplCode() {
   var rows = Store.list('templates').filter(sizeOk).map(function (t) {
     return [str(t.name, 200).trim(), Math.max(0, TPL_KIND.indexOf(t.kind)), num(t.l), num(t.w), num(t.h), num(t.kg), num(t.pay),
       (t.dik !== false ? 1 : 0) | (t.yan ? 2 : 0) | (t.ters ? 4 : 0) | (t.ustYok ? 8 : 0) | (t.zemin ? 16 : 0),
       Math.max(0, TPL_YON.indexOf(t.yon)), num(t.kat), num(t.ustKg), str(t.note, 500).trim(), str(t.code, 60).trim(),
-      Math.max(0, TPL_SHAPE.indexOf(t.shape)), Math.max(0, Math.floor(num(t.yanMax))), str(t.firm, 80).trim(), str(t.adrUn, 4), str(t.adrCls, 4)];
+      Math.max(0, TPL_SHAPE.indexOf(t.shape)), Math.max(0, Math.floor(num(t.yanMax))), str(t.firm, 80).trim(), str(t.adrUn, 4), str(t.adrCls, 4), num(t.cik)];
   });
   return { n: rows.length, code: packCode('TIRK1.', { v: 1, t: rows }) };
 }
@@ -143,7 +143,7 @@ function readTplCode(text) {
     var f = Math.floor(Math.max(0, Math.min(num(r[7]), 31))), d = fixItemFields({
       name: str(r[0], 200).trim(), kind: TPL_KIND[num(r[1])] || 'koli', l: r[2], w: r[3], h: r[4], kg: r[5], pay: r[6],
       dik: !!(f & 1), yan: !!(f & 2), ters: !!(f & 4), ustYok: !!(f & 8), zemin: !!(f & 16), yon: TPL_YON[num(r[8])] || 'auto',
-      kat: r[9], ustKg: r[10], note: str(r[11], 500).trim(), code: r[12], shape: TPL_SHAPE[num(r[13])] || 'kutu', yanMax: r[14], firm: r[15], adrUn: r[16], adrCls: r[17]
+      kat: r[9], ustKg: r[10], note: str(r[11], 500).trim(), code: r[12], shape: TPL_SHAPE[num(r[13])] || 'kutu', yanMax: r[14], firm: r[15], adrUn: r[16], adrCls: r[17], cik: r[18]
     });
     if (!d.dik && !d.yan && !d.ters) d.dik = true;
     if (sizeOk(d)) out.push(d);

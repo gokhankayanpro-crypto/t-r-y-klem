@@ -55,7 +55,8 @@ function truckIn(m) {
   var offX = Math.min(gF, L0 - L), offY = (W0 - W) / 2;
   return { L: L, W: W, H: H, L0: L0, W0: W0, H0: H0, offX: offX, offY: offY, gaps: gF + gR + gS + gT > 0,
     gross: num(t.gross), tare: num(t.tare), trTare: num(t.trTare), kp: on ? num(t.kp) - offX : 0, ax: on ? num(t.ax) - offX : 0, kpMax: num(t.kpMax), axMax: num(t.axMax),
-    tol: Math.max(0, num(t.tol)), side: !!t.side, doorW: Math.max(0, num(t.doorW)), doorH: Math.max(0, num(t.doorH)), axBad: axBad };
+    tol: Math.max(0, num(t.tol)), side: !!t.side, doorW: Math.max(0, num(t.doorW)), doorH: Math.max(0, num(t.doorH)), axBad: axBad,
+    tente: !!t.tente, kapak: Math.max(0, num(t.kapak)), baba: Math.max(0, num(t.baba)), cadir: Math.max(0, Math.round(num(t.cadir))), direk: Math.max(0, num(t.direk)), destek: num(t.destek) === 1 ? 1 : 2, rolH: Math.max(0, num(t.rolH)) };
 }
 function engineInput(m) { return { truck: truckIn(m), stops: m.stops, items: m.items, rules: m.rules }; }
 
@@ -66,10 +67,14 @@ function blockById(id) { var a = ST.plan.blocks; for (var i = 0; i < a.length; i
 function blockByStep(k) { var a = ST.plan.blocks; for (var i = 0; i < a.length; i++) if (a[i].step === k) return a[i]; return null; }
 // L verilirse rapor dilinde (yalnızca programın kendi yazdığı sözcükler çevrilir; kullanıcının yazdığı adlar olduğu gibi kalır)
 function stopLabel(s, L) { return s ? (s.name || (L || LANG.tr).unnamed) : '—'; }
+// Rolik tek tek, streçli paket ya da paletli gelir: adı ve birimi biçimine göre değişir
+function turAdi(it, L) { L = L || LANG.tr; return L.kind[it.kind + '_' + it.shape] || L.kind[it.kind] || KINDS[it.kind].t; }
+// Yuvarlak mal: enine kesiti daire, ölçüsü boy ve çap
+function yuvarlakMi(it) { return it.shape === 'silindir' || E.dokme(it); }
 // Malın görünen adı: adı yazılmadıysa kodu, o da yoksa firması, hiçbiri yoksa türü
-function itemName(it, L) { return it ? (it.name || it.code || it.firm || (L || LANG.tr).kind[it.kind] || KINDS[it.kind].t) : '—'; }
+function itemName(it, L) { return it ? (it.name || it.code || it.firm || turAdi(it, L)) : '—'; }
 // Adın yanında gösterilecek öteki kimlikler (kod, firma); adda zaten görünen yinelenmez
 function itemIds(it) { var n = itemName(it); return it ? [it.code, it.firm].filter(function (x) { return x && x !== n; }) : []; }
-function itemSpec(it, L) { L = L || LANG.tr; var f = L.f; return L.kind[it.kind] + ' ' + f.cm(it.l) + ' × ' + f.cm(it.w) + ' × ' + f.cm(it.h) + ' ' + L.cmU; }
-function unitOf(it, L) { L = L || LANG.tr; return it ? L.unit[it.kind] : L.unit.diger; }
+function itemSpec(it, L) { L = L || LANG.tr; var f = L.f; return turAdi(it, L) + ' ' + (E.dokme(it) ? f.cm(it.l) + ' × Ø' + f.cm(it.w) : f.cm(it.l) + ' × ' + f.cm(it.w) + ' × ' + f.cm(it.h)) + ' ' + L.cmU; }
+function unitOf(it, L) { L = L || LANG.tr; return it ? L.unit[it.kind + '_' + it.shape] || L.unit[it.kind] : L.unit.diger; }
 

@@ -7,7 +7,8 @@ var SITE = 'https://gokhankayanpro-crypto.github.io/t-r-y-klem/', LINK_RE = /#([
 var B32 = '0123456789ABCDEFGHIJKLMNOPQRSTUV';
 // Dorsenin alanları ve bağlantıya yazılmayan değerleri. defTruck değişse de bu liste değişmez.
 var KISA_DORSE = [['L', 1360], ['W', 240], ['H', 285], ['kademe', 0], ['kademeCm', 5], ['gross', 42000], ['tare', 15000], ['trTare', 7000], ['kp', 160], ['ax', 925], ['kpMax', 11000], ['axMax', 24000], ['axOn', true], ['tol', 0], ['side', false],
-  ['doorW', 0], ['doorH', 0], ['gapF', 0], ['gapR', 0], ['gapS', 0], ['gapT', 0], ['lashOn', true], ['stf', 400], ['mu', 0.3], ['name', 'Standart dorse']];
+  ['doorW', 0], ['doorH', 0], ['gapF', 0], ['gapR', 0], ['gapS', 0], ['gapT', 0], ['lashOn', true], ['stf', 400], ['mu', 0.3], ['name', 'Standart dorse'],
+  ['tente', null], ['kapak', 60], ['baba', 340], ['cadir', 4], ['direk', 4], ['destek', 2], ['rolH', 0]];   // tente boşsa kapı ölçüsünden çıkar (fixTruck)
 var KISA_SEFER = ['sefer', 'tarih', 'plaka', 'dplaka', 'surucu', 'tel', 'karne', 'muhur'];
 // Blok ölçüsü malın ölçüsünden çıkar: [boy, en, yükseklik] hangi sırayla x, y, z olmuş
 var KISA_YON = [[0, 1, 2], [1, 0, 2], [0, 2, 1], [2, 0, 1], [1, 2, 0], [2, 1, 0]];
@@ -21,32 +22,43 @@ function kisaBlok(a, it) {
   return [a[0], a[1], a[2], a[3], yuv(a[4] * d[y[0]], 100), yuv(a[5] * d[y[1]], 100), yuv(a[6] * d[y[2]], 100), a[4], a[5], a[6], u[0], u[1], u[2], 2 - y[2]];
 }
 function sutun(dizi, f) { var a = dizi.map(f); return a.every(function (v) { return !v; }) ? 0 : a; }   // hepsi boşsa tek 0
+// Dökme rolikler bağlantıya yazılmaz: alıcı onları kutuların üstüne baştan yığar. Gönderen önce kendi dener; aynısı çıkmıyorsa ya da yüklenmiş rolik varsa yerleri tek tek yazılır.
+// Dönen: [yığının başladığı yer] ya da null
+function kisaRolik(kutu) {
+  var p = ST.plan, R = p.blocks.filter(function (b) { return b.rl; }), x0 = 0, yeni;
+  if (!R.length || R.some(function (b) { x0 = Math.max(x0, num(b.x0)); return p.done[b.id]; })) return null;
+  function iz(b) { return JSON.stringify([b.item, b.x, b.y, b.z, b.dx, b.dy, b.dz, b.n, b.rl, num(b.x0)]); }
+  try { yeni = rolikYig(kutu.length ? unpackBlocks(packBlocks(kutu), ST.model) : [], x0); } catch (e) { return null; }
+  return R.map(iz).sort().join() === yeni.map(iz).sort().join() ? [x0] : null;
+}
 function kisaPlan() {
   var m = ST.model, p = ST.plan, si = {}, dorse = [], t = m.truck, r = tripOf(), I = m.items;
   m.stops.forEach(function (s, i) { si[s.id] = i; });
-  KISA_DORSE.forEach(function (d, i) { if (t[d[0]] !== d[1]) dorse.push(i, t[d[0]]); });
+  KISA_DORSE.forEach(function (d, i) { if (t[d[0]] !== (d[0] === 'tente' ? !(num(t.doorW) > 0 || num(t.doorH) > 0) : d[1])) dorse.push(i, t[d[0]]); });
   var mallar = [
     sutun(I, function (it) { return si[it.stop] || 0; }), sutun(I, function (it) { return num(it.qty); }), sutun(I, function (it) { return Math.max(0, TPL_KIND.indexOf(it.kind)); }),
     sutun(I, function (it) { return it.code; }), sutun(I, function (it) { return it.name; }), sutun(I, function (it) { return it.firm; }),
     sutun(I, function (it) { return num(it.l); }), sutun(I, function (it) { return num(it.w); }), sutun(I, function (it) { return num(it.h); }), sutun(I, function (it) { return num(it.kg); }),
     sutun(I, function (it) { return (it.dik ? 1 : 0) | (it.yan ? 2 : 0) | (it.ters ? 4 : 0) | (it.ustYok ? 8 : 0) | (it.zemin ? 16 : 0); }),
     sutun(I, function (it) { return num(it.pay); }), sutun(I, function (it) { return Math.max(0, TPL_YON.indexOf(it.yon)); }), sutun(I, function (it) { return num(it.kat); }), sutun(I, function (it) { return num(it.ustKg); }),
-    sutun(I, function (it) { return num(it.yanMax); }), sutun(I, function (it) { return Math.max(0, TPL_SHAPE.indexOf(it.shape)); }), sutun(I, function (it) { return it.note; }), sutun(I, function (it) { return it.adrUn; }), sutun(I, function (it) { return it.adrCls; })
+    sutun(I, function (it) { return num(it.yanMax); }), sutun(I, function (it) { return Math.max(0, TPL_SHAPE.indexOf(it.shape)); }), sutun(I, function (it) { return it.note; }), sutun(I, function (it) { return it.adrUn; }), sutun(I, function (it) { return it.adrCls; }), sutun(I, function (it) { return num(it.cik); })
   ];
   while (mallar.length && !mallar[mallar.length - 1]) mallar.pop();
   var yer = 0;
   if (p.blocks.length) {
-    var kisa = [], uzun = [], done = [];
-    packBlocks().forEach(function (a, i) {
-      if (p.done[p.blocks[i].id]) done.push(i);
-      for (var k = 0; k < 6; k++) {
+    var kisa = [], uzun = [], done = [], L = p.blocks.filter(function (b) { return !b.rl; }), rol = kisaRolik(L);
+    if (!rol) L = p.blocks;
+    packBlocks(L).forEach(function (a, i) {
+      if (p.done[L[i].id]) done.push(i);
+      for (var k = 0; k < 6 && !L[i].rl; k++) {
         var b = [a[0], a[1], a[2], a[3], a[7], a[8], a[9], k];
         if (JSON.stringify(kisaBlok(b, I[a[0]])) === JSON.stringify(a)) { kisa.push(b); return; }
       }
-      uzun.push([i].concat(a));   // sıkıştırma payıyla dizilmiş ya da ölçüsü sonradan değişmiş blok: olduğu gibi gider
+      uzun.push([i].concat(a));   // sıkıştırma payıyla dizilmiş, ölçüsü sonradan değişmiş ya da rolikli blok: olduğu gibi gider
     });
     yer = [p.manual ? 1 : 0, done.length ? done : 0, [0, 1, 2, 3, 4, 5, 6, 7].map(function (k) { return sutun(kisa, function (b) { return b[k]; }); }), kisa.length];
-    if (uzun.length) yer.push(uzun);
+    if (uzun.length || rol) yer.push(uzun.length ? uzun : 0);
+    if (rol) yer.push(rol);
   }
   return [2, m.id, m.name, (m.rules.mix ? 1 : 0) | (m.rules.heavy ? 2 : 0), dorse.length ? dorse : 0, sutun(KISA_SEFER, function (k) { return r[k]; }),
     [sutun(m.stops, function (s) { return s.name; }), sutun(m.stops, function (s) { return s.code; }), m.stops.map(function (s) { return s.c; })], mallar, yer];
@@ -66,7 +78,7 @@ function kisaAc(o) {
     var f = num(al(o[7], 10, i));
     m.items.push({ id: 'i' + i, stop: 's' + num(al(o[7], 0, i)), qty: al(o[7], 1, i), kind: TPL_KIND[num(al(o[7], 2, i))], code: al(o[7], 3, i) || '', name: al(o[7], 4, i) || '', firm: al(o[7], 5, i) || '',
       l: al(o[7], 6, i), w: al(o[7], 7, i), h: al(o[7], 8, i), kg: al(o[7], 9, i), dik: !!(f & 1), yan: !!(f & 2), ters: !!(f & 4), ustYok: !!(f & 8), zemin: !!(f & 16), pay: al(o[7], 11, i),
-      yon: TPL_YON[num(al(o[7], 12, i))], kat: al(o[7], 13, i), ustKg: al(o[7], 14, i), yanMax: al(o[7], 15, i), shape: TPL_SHAPE[num(al(o[7], 16, i))], note: al(o[7], 17, i) || '', adrUn: al(o[7], 18, i) || '', adrCls: al(o[7], 19, i) || '' });
+      yon: TPL_YON[num(al(o[7], 12, i))], kat: al(o[7], 13, i), ustKg: al(o[7], 14, i), yanMax: al(o[7], 15, i), shape: TPL_SHAPE[num(al(o[7], 16, i))], note: al(o[7], 17, i) || '', adrUn: al(o[7], 18, i) || '', adrCls: al(o[7], 19, i) || '', cik: al(o[7], 20, i) });
   }
   var y = o[8], c = null;
   if (Array.isArray(y) && Array.isArray(y[2])) {
@@ -79,7 +91,7 @@ function kisaAc(o) {
       if (b) c.push(b); else c = null;
     }
   }
-  return { m: m, c: c, man: !!(Array.isArray(y) && y[0]), done: Array.isArray(y) && Array.isArray(y[1]) ? y[1] : [] };
+  return { m: m, c: c, man: !!(Array.isArray(y) && y[0]), done: Array.isArray(y) && Array.isArray(y[1]) ? y[1] : [], rol: Array.isArray(y) && Array.isArray(y[5]) ? y[5] : null };
 }
 // Tarayıcının kendi sıkıştırması (Chrome 80, Safari 16.4 ve sonrası). Yoksa söz reddedilir.
 function sikistir(bayt, ac) {

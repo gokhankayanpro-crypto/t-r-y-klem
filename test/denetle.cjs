@@ -197,7 +197,7 @@ function randModel(seed, o = {}) {
 function rolikMal(r, i, ns, tur) {
   const ri = (a, b) => a + Math.floor(r() * (b - a + 1)), pick = a => a[ri(0, a.length - 1)], kind = tur || pick(['rolik', 'rolik', 'rolik', 'palet', 'palet', 'koli', 'cuval', 'demir', 'diger']);
   const o = { id: 'i' + i, stop: 's' + ri(0, ns - 1), name: 'M' + i, kind, pay: 0, dik: true, yan: false, ters: false, yon: 'auto', ustYok: false, zemin: false, kat: 0, ustKg: 0, yanMax: 0, shape: 'kutu', cik: 0 };
-  if (kind === 'rolik' && r() < 0.85) { const D = pick([ri(8, 20), ri(15, 35), ri(25, 60)]); Object.assign(o, { shape: r() < 0.25 ? 'paket' : 'tek', w: D, h: D, l: ri(60, 240), qty: ri(1, r() < 0.3 ? 220 : 70), kg: r() < 0.9 ? ri(3, 90) : 0, zemin: r() < 0.12, ustYok: r() < 0.08, kat: r() < 0.1 ? ri(1, 5) : 0, pay: r() < 0.08 ? 1 : 0 }); if (r() < 0.1) { o.w += 0.5; o.h = o.w; } }
+  if (kind === 'rolik' && r() < 0.85) { const D = pick([ri(8, 20), ri(15, 35), ri(25, 60)]); Object.assign(o, { shape: r() < 0.25 ? 'paket' : 'tek', w: D, h: D, l: ri(24, 240), qty: ri(1, r() < 0.3 ? 220 : 70), kg: r() < 0.9 ? ri(3, 90) : 0, zemin: r() < 0.12, ustYok: r() < 0.08, kat: r() < 0.1 ? ri(1, 5) : 0, pay: r() < 0.08 ? 1 : 0 }); if (r() < 0.1) { o.w += 0.5; o.h = o.w; } }
   else if (kind === 'rolik') Object.assign(o, { shape: 'paletli', l: ri(110, 200), w: ri(80, 120), h: ri(70, 150), qty: ri(1, 10), kg: ri(200, 800), kat: r() < 0.7 ? 1 : 0 });
   else if (kind === 'palet') { const [l, w] = pick([[120, 80], [120, 100], [100, 100]]); Object.assign(o, { l, w, h: ri(60, 200), qty: ri(1, 20), kg: ri(80, 900), yon: pick(['auto', 'auto', 'dik', 'yan']), kat: r() < 0.5 ? 1 : 0, ustYok: r() < 0.15, ustKg: r() < 0.2 ? ri(100, 900) : 0 }); }
   else if (kind === 'cuval') Object.assign(o, { l: ri(60, 110), w: ri(40, 65), h: ri(15, 45), qty: ri(5, 90), kg: ri(15, 50), kat: r() < 0.5 ? ri(2, 5) : 0 });
@@ -255,8 +255,29 @@ function sabitDenet(model, blocks, S, done) {
     if (t.tente && S.cadir.length && !S.cadir.includes(q.z)) hata('ştanga çadır demiri hizasında değil');
     if (!K.some((k) => q.z > k.z0 && q.z < k.z1 && Math.min(Math.abs(q.x - 2.6 - k.x1), Math.abs(q.x + 2.6 - k.x0)) < 0.3 && k.s <= q.sonra) && !R.some((c) => Math.abs(c.z - q.z) < c.r + 2.6 && Math.min(Math.abs(q.x - 2.6 - c.x1), Math.abs(q.x + 2.6 - c.x0)) < 0.3 && c.s <= q.sonra)) hata('ştanga mala değmiyor');
     S.direk.forEach((d) => { if (Math.abs(d.x - q.x) < 7 && q.z > d.z0 && q.z < d.z1) hata('ştanga direğe denk'); });
+    // kabin tarafındaki ştanga: önündeki mallar konduktan sonra, dayanacak mal konmadan önce takılır
+    const onde = Math.max(0, ...blocks.filter((b) => b.x < q.x - 0.5).map((b) => b.step)), degen = K.filter((k) => q.z > k.z0 && q.z < k.z1 && Math.abs(q.x + 2.6 - k.x0) < 0.3).map((k) => k.s).concat(R.filter((c) => Math.abs(c.z - q.z) < c.r + 2.6 && Math.abs(q.x + 2.6 - c.x0) < 0.3).map((c) => c.s));
+    if (q.once && (q.yon > 0 || onde >= q.once || degen.some((s) => s < q.once))) hata('ştanga sırası yanlış');
+    if (!q.once && q.yon < 0 && degen.length && onde < Math.min(...degen) && !K.concat(R).some((k) => k.x0 >= q.x && k.x0 < q.x + 101 && k.s <= onde)) hata('ştanga mal konduktan sonraya kalmış');
   });
   E.yan = yk; return E;
+}
+/* Planın dizdiği demir yere yayılmış olmalı: birden çok katlı yığının yerden yüksekliği, altındaki demirlerin genişliğini geçmez (elle taşınınca aranmaz) */
+function demirDenet(m, blocks) {
+  const dm = Object.fromEntries(m.items.filter((i) => i.kind === 'demir').map((i) => [i.id, 1])), B = blocks.filter((b) => dm[b.item]), e = [];
+  B.forEach((b) => {
+    if (b.z < 0.01 && b.nz === 1) return;
+    const l = B.filter((q) => q.z < 0.01 && ov(q.x, q.x + q.dx, b.x, b.x + b.dx) > 0.1).map((q) => [q.y, q.y + q.dy]).sort((p, q) => p[0] - q[0]); let en = 0, son = -1e9;
+    l.forEach((q) => { en += Math.max(0, q[1] - Math.max(son, q[0])); son = Math.max(son, q[1]); });
+    if (b.z + b.dz > en + 0.1) e.push('demir duvar gibi dizilmiş: ' + b.id + ' yükseklik ' + (b.z + b.dz) + ', taban ' + en);
+  });
+  return e;
+}
+/* Ekran testleri için: uygulamadaki dorseden motorun gördüğü yük alanı; 3B'de ekran kartına gitmesi gereken köşe sayısı */
+const dorse = (T) => ({ L: T.L - T.gapF - T.gapR, W: T.W - 2 * T.gapS, H: T.H + T.kademe * T.kademeCm - T.gapT, offX: T.gapF, offY: T.gapS, side: T.side, doorW: T.doorW, doorH: T.doorH, tente: T.tente, kapak: T.kapak, baba: T.baba, cadir: T.cadir, direk: T.direk, destek: T.destek, rolH: T.rolH });
+function koseler(B) {
+  const top = (f) => B.filter(f).reduce((a, b) => a + b.n, 0), yn = top((b) => b.rnd !== null && !b.rl), rn = top((b) => b.rl), kenar = yn > 800 ? 0 : yn > 400 ? 8 : yn > 150 ? 12 : 18, rk = rn > 900 ? 6 : rn > 400 ? 8 : rn > 150 ? 12 : 18;
+  return B.reduce((a, b) => a + (b.rl ? b.n * 12 * rk : b.tur === 'paletli' ? b.n * 72 : b.rnd !== null && kenar ? b.n * 12 * kenar : 36), 0);
 }
 /* Dört örnek yük: demirin üstünde palet ve rolik · üç kalınlıkta karışık rolik · paletli rolik, streçli paket ve tek rolik · üç duraklı çuval, palet ve rolik */
 const DENEME = (() => {
@@ -271,4 +292,4 @@ const DENEME = (() => {
     cuvalli: m(['kapi', 'orta', 'kabin'], [mal('cuval', 'cuval', 90, 60, 40, 25, 36, 'kabin', { kat: 3 }), mal('palet', 'palet', 120, 80, 190, 450, 12, 'orta', { kat: 1 }), top('buyuk', 45, 200, 85, 20, 'kapi'), top('ortat', 28, 160, 30, 60, 'kapi'), top('ince', 15, 150, 9, 60, 'kapi')], { mix: false }),
   };
 })();
-module.exports = { check, randModel, randItem, rng, ov, TRUCKS, rolikMal, rolikModel, sabitDenet, DENEME };
+module.exports = { check, randModel, randItem, rng, ov, TRUCKS, rolikMal, rolikModel, sabitDenet, demirDenet, dorse, koseler, dokme, DENEME };

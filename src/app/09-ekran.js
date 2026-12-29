@@ -1,5 +1,5 @@
 /* ---------- bölümler ---------- */
-var TABS = [['mallar', 'Mallar', 'layers'], ['yukleme', 'Yükleme', 'list'], ['ozet', 'Özet', 'gauge'], ['dorse', 'Dorse', 'truck']];
+var TABS = [['mallar', 'Mallar', 'layers'], ['yukleme', 'Yükleme', 'list'], ['sabit', 'Sabitleme', 'kayis'], ['ozet', 'Özet', 'gauge'], ['dorse', 'Dorse', 'truck']];
 var WIDE = '(min-width:1040px), (min-width:640px) and (max-height:560px)';
 // Geniş ekranda (bilgisayar, yan çevrilmiş telefon) 3B solda, bölümler sağda durur
 function isWide() { try { return window.matchMedia(WIDE).matches; } catch (e) { return window.innerWidth >= 1040; } }
@@ -23,8 +23,12 @@ function goTab(name, calm) {
   if (ST.ui.tab === name) { if (!calm) panelTop(); return; }
   // Telefonda Yükleme bölümünden çıkınca adım süzgeci kalkar (adım düğmeleri orada): 3B yeniden bütün yükü gösterir
   if (ST.ui.tab === 'yukleme' && ST.ui.upTo && !isWide()) { ST.ui.upTo = 0; ST.ui.sel = null; ST.ui.move = false; renderStepUI(); syncViewer(); }
+  var ciz = name === 'sabit' || ST.ui.tab === 'sabit';   // sabitleme parçaları kendi bölümünde her yükte çizilir
+  sabBirak();
   ST.ui.tab = name;
-  if (name === 'yukleme' && ST.ui.focus) { ST.ui.focus = null; renderYuk(); syncViewer(); }
+  if (name === 'yukleme' && ST.ui.focus) { ST.ui.focus = null; renderYuk(); ciz = true; }
+  if (name === 'sabit') renderSabit();
+  if (ciz) syncViewer();
   renderTabs(); renderLine();
   if (!calm) panelTop();
 }
@@ -36,6 +40,7 @@ function lineState() {
   function L(cls, icn, t, act, actT, keep) { return { cls: cls, ic: icn, t: t, act: act, actT: actT, keep: keep }; }
   if (p.busy) return L('', 'spin', 'Plan hesaplanıyor…', '', '', true);
   if (ST.ui.move) return L('', 'move', 'Bloğu parmağınızla sürükleyin', 'moveMode', 'Bitti', true);
+  if ((it = sabSec())) return L('', '', '<b>' + LANG.tr.al.sabitAd(it.tur, it.n) + '</b>, adım ' + it.step + (it.once ? ' yüklenmeden önce' : ' yüklenince') + (it.x.length ? '. Üstünde kabinden kaç cm olduğu yazıyor' : ''), 'sabAll', 'Hepsi');
   if (ST.ui.upTo) { it = b && itemOf(b.item); return L('', '', '<b>Adım ' + ST.ui.upTo + ' / ' + N + '</b>' + (it ? ' ' + esc(itemName(it)) : ''), 'stepAll', 'Tümünü göster'); }
   if (b) { it = itemOf(b.item); return L('', '', '<b>' + esc(itemName(it)) + '</b>, adım ' + b.step + ', ' + n0(b.n) + ' ' + unitOf(it), 'blockInfo', 'Ayrıntı'); }
   if (ST.ui.focus && (it = itemOf(ST.ui.focus))) {
@@ -104,6 +109,8 @@ function stepFacts(b, it) {
   if (lb && lb.up) { var base = blockById(lb.up); f.push(['Bağlama', 'Altındaki adım ' + (base ? base.step : '?') + ' ile birlikte bağlanır']); }
   else if (lb && lb.n > 0) f.push(['Bağlama', 'yaklaşık ' + lb.n + ' kayış, ' + lb.dirs.map(function (d) { return LANG.tr.lashDirs[d]; }).join(', ') + ' kaymaya karşı' + (lb.tip ? '; devrilmeye karşı da bağlayın' : '')]);
   else if (lb) f.push(['Bağlama', (lb.open ? 'Sürtünme yeterli görünüyor' : 'Önü, arkası ve yanları dayalı') + ', kaymaya karşı kayış gerekmiyor (tahmini)' + (lb.tip ? '; devrilmeye karşı bağlayın' : '')]);
+  if (sabitAdim(b.step, true)) f.push(['Yüklemeden önce', sabitAdim(b.step, true)]);
+  if (sabitAdim(b.step, false)) f.push(['Yükleyince', sabitAdim(b.step, false)]);
   if (it && it.shape === 'silindir') warn.push('Yuvarlak mal: altına kama ya da takoz koyun');
   if (it && it.kind === 'ozel') warn.push('Özel yük: ayrıca sabitleyin, üstüne mal konmaz');
   else if (it && it.ustYok) warn.push('Üstüne mal konmaz');
@@ -130,12 +137,13 @@ function renderStepCard() {
     '<div class="sc-big">' + n0(b.n) + ' <small>' + unitOf(it) + ', ' + m3(blockVol(b)) + ' m³' + (blockKg(b) > 0 ? ', ' + n0(blockKg(b)) + ' kg' : '') + '</small></div>' +
     '<div class="sc-to">' + sbadge(st, stopOrder(it && it.stop)) + '<span>' + esc(stopLabel(st)) + (st && st.code ? ' ' + esc(st.code) : '') + '</span></div>' + stepFacts(b, it) +
     '<div class="sc-acts"><button class="btn wide ' + (dn ? 'done' : 'primary') + '" data-act="done" aria-pressed="' + dn + '">' + ic('check') + (dn ? 'Yüklendi, işareti kaldır' : 'Yüklendi') + '</button>' + foto + '</div>' +
+    (b.rl ? '<p class="help">Rolikler yığın hâlinde kendiliğinden oturur, elle taşınmaz. Altındaki ya da yanındaki kutuyu, paleti, demiri taşırsanız rolikler yeniden dizilir.</p>' :
     '<details class="fold" id="editFold"' + (ST.ui.editOpen ? ' open' : '') + '><summary>' + ic('right') + 'Yerini elle değiştir</summary><div class="fold-b">' +
     '<button class="btn wide' + (mv ? ' primary' : '') + '" data-act="moveMode" aria-pressed="' + mv + '">' + ic('move') + (mv ? 'Taşımayı bitir' : 'Parmakla sürükle') + '</button><div class="tools">' +
     '<button class="btn" data-act="slide" data-d="-1,0">Kabine yasla</button><button class="btn" data-act="slide" data-d="1,0">Kapıya yasla</button>' +
     '<button class="btn" data-act="slide" data-d="0,-1">Sola yasla</button><button class="btn" data-act="slide" data-d="0,1">Sağa yasla</button>' +
     '<button class="btn" data-act="rotate">' + ic('rotate') + '90° çevir</button><button class="btn" data-act="undo"' + (ST.hist.length ? '' : ' disabled') + '>' + ic('reset') + 'Geri al</button></div>' +
-    '<p class="help">Üstündeki mallar blokla birlikte taşınır. Dolu bir yere bırakırsanız program oradakileri çıkarıp boş yerlere dizmeyi önerir.</p>' + cutHtml(b, it) + '</div></details>';
+    '<p class="help">Üstündeki mallar blokla birlikte taşınır. Dolu bir yere bırakırsanız program oradakileri çıkarıp boş yerlere dizmeyi önerir.</p>' + cutHtml(b, it) + '</div></details>');
 }
 
 /* ---------- özet satırları ---------- */
@@ -164,6 +172,7 @@ function gorHtml() {
   return '<div class="fld"><span class="lb">Etikette yazsın</span><div class="chips">' + chip('name', g.f.name, 'Mal adı') + chip('code', g.f.code, 'Kod') + chip('firm', g.f.firm, 'Firma') + chip('qty', g.f.qty, 'Adet') + '</div>' +
     '<div class="hint">Yer darsa önce ad yazılır. Yaklaştırdıkça kod ve firma da görünür.</div></div>' +
     '<div class="fld"><span class="lb">Adım numarası</span><div class="chips">' + chip('nums', g.nums, 'Kutuda adım numarası yazsın') + '</div></div>' +
+    '<div class="fld"><span class="lb">Sabitleme</span><div class="chips">' + chip('sab', g.sab, 'Direk, gırgır, ştanga ve takoz görünsün') + '</div></div>' +
     '<div class="fld"><span class="lb">Renkler neye göre</span><div class="seg full" role="group" aria-label="Renkler neye göre">' +
     [['durak', 'Durak'], ['firma', 'Firma'], ['mal', 'Mal']].map(function (o) { return '<button type="button" data-act="gorCol" data-k="' + o[0] + '" aria-pressed="' + (g.col === o[0]) + '">' + o[1] + '</button>'; }).join('') +
     '</div><div class="hint">Listede ve 3B\'de aynı renk kullanılır. Rapor her zaman durağa göre renklenir.</div></div>';

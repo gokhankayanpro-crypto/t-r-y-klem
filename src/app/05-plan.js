@@ -1,6 +1,37 @@
 function hasDone() { for (var k in ST.plan.done) return true; return false; }
 function doneCount() { var n = 0; ST.plan.blocks.forEach(function (b) { if (ST.plan.done[b.id]) n++; }); return n; }
 
+/* ---------- dökme rolik ve sabitleme ---------- */
+// Dökme roliğin bloğu rolikleri tek tek taşır (rl: her rolik için bloğun köşesinden y, z); öteki malların bloğunda rl olmaz
+function rlTam(b) {
+  var it = itemOf(b.item);
+  if (!it || !E.dokme(it)) return !b.rl;
+  return Array.isArray(b.rl) && b.rl.length === 2 * b.n && b.rl.every(function (v) { return typeof v === 'number' && isFinite(v); });
+}
+function dokmeVar() { return ST.model.items.some(E.dokme); }
+// Kutular elle oynatılınca dökme rolikler onların yeni yerine göre baştan yığılır (tıra yüklenmiş rolik yerinde kalır)
+function rolikYerlestir() {
+  var p = ST.plan, r;
+  if (!dokmeVar()) return;
+  r = E.yigin(engineInput(ST.model), p.blocks, p.done, p.idMax || 0);
+  p.blocks = r.blocks; p.idMax = r.idMax;
+  p.unplaced = p.unplaced.filter(function (u) { var it = itemOf(u.item); return it && !E.dokme(it); }).concat(r.unplaced);
+}
+// Direk, gırgır, ştanga ve takoz yerleri. Yerleşimden hesaplanır, kayda yazılmaz; yerleşim ya da dorse ayarı değişmedikçe bir kez hesaplanır.
+var SAB = { an: null, k: '', r: null };
+function sabitleme() {
+  var T = truckIn(ST.model), k = [T.tente, T.kapak, T.baba, T.cadir, T.direk, T.destek].join();
+  if (ST.plan.busy || !ST.an) return null;
+  if (SAB.an !== ST.an || SAB.k !== k) {
+    SAB.an = ST.an; SAB.k = k;
+    try { SAB.r = E.sabitle(engineInput(ST.model), ST.plan.blocks); } catch (e) { SAB.r = null; }
+  }
+  return SAB.r;
+}
+// Dışarıda kalan dökme rolik sayısı
+function rolikDisi(un) { return un.reduce(function (n, u) { return n + (E.dokme(itemOf(u.item) || {}) ? u.qty : 0); }, 0); }
+function idNo(b) { return parseInt(String(b.id).replace(/\D/g, ''), 10) || 0; }
+
 /* ---------- yerleşimin saklanması ---------- */
 // Otomatik plan da saklanır: hesap süreyle sınırlı olduğundan aynı liste yavaş bir cihazda başka dizilebilir;
 // kayıtlı plan ve taslak her açılışta aynı yerleşimle gelsin. Blok yoksa null → açılışta yeniden hesaplanır.
@@ -15,7 +46,7 @@ function planRestore(o) {
   ST.model.items.forEach(function (it) { ok[it.id] = 1; });
   var blocks = (o && Array.isArray(o.blocks) ? clone(o.blocks) : []).filter(function (b) {
     return b && typeof b === 'object' && ok[b.item] && b.id != null && fin(b.x) && fin(b.y) && fin(b.z) && fin(b.dx) && fin(b.dy) && fin(b.dz) && b.dx > 0 && b.dy > 0 && b.dz > 0 &&
-      fin(b.ux) && fin(b.uy) && fin(b.uz) && fin(b.n) && b.n >= 1 && fin(b.order);
+      fin(b.ux) && fin(b.uy) && fin(b.uz) && fin(b.n) && b.n >= 1 && fin(b.order) && rlTam(b);
   });
   if (!blocks.length) return false;
   blocks.forEach(function (b) { if (o.done && typeof o.done === 'object' && o.done[b.id]) done[b.id] = 1; });
@@ -82,9 +113,9 @@ function analyze() {
 
 /* ---------- baştan hesap ---------- */
 function applyPlan(r) {
-  ST.plan = { blocks: r.blocks, unplaced: r.unplaced, bad: r.bad, manual: false, stale: false, done: {}, idMax: r.blocks.length, note: null };
+  ST.plan = { blocks: r.blocks, unplaced: r.unplaced, bad: r.bad, manual: false, stale: false, done: {}, idMax: r.blocks.reduce(function (m, b) { return Math.max(m, idNo(b)); }, 0), note: null };
   ST.hist = [];
-  ST.ui.upTo = 0; ST.ui.sel = null; ST.ui.move = false;
+  sabSil(); ST.ui.upTo = 0; ST.ui.sel = null; ST.ui.move = false;
   analyze(); saveDraft();
 }
 // Hemen hesaplar (ekran hesap bitene kadar bekler)
@@ -176,6 +207,7 @@ function applySync(r) {
   r.unplaced.forEach(function (u) { out += u.qty; });
   ST.plan = { blocks: r.blocks, unplaced: r.unplaced, bad: r.bad, manual: p.manual, stale: false, done: p.done, idMax: r.idMax, note: { added: r.added, moved: r.moved, out: out, better: null } };
   if (ST.ui.sel && !blockById(ST.ui.sel)) { ST.ui.sel = null; ST.ui.move = false; }
+  sabSil();
   if (ST.ui.upTo) ST.ui.upTo = Math.min(ST.ui.upTo, r.blocks.length);
   analyze(); saveDraft();
   if (out && !hasDone()) askBetter();
@@ -187,10 +219,14 @@ function fillAnyway() {
   if (ANY.b === p.blocks && ANY.u === p.unplaced) return ANY.r;
   ANY.b = p.blocks; ANY.u = p.unplaced; ANY.r = null;
   if (p.busy || !p.unplaced.length || m.stops.length < 2 || m.items.length > 60 || p.blocks.length > 200) return null;
-  var inp = engineInput(m), pool = {}, tot = 0, r;
-  p.unplaced.forEach(function (u) { pool[u.item] = (pool[u.item] || 0) + u.qty; tot += u.qty; });
+  var inp = engineInput(m), pool = {}, tot = 0, rolik = 0, r;
+  p.unplaced.forEach(function (u) { if (E.dokme(itemOf(u.item) || {})) { rolik += u.qty; return; } pool[u.item] = (pool[u.item] || 0) + u.qty; tot += u.qty; });
+  if (!tot) return null;   // dökme rolik zaten girebildiği her yere konmuştur
   try { r = E.fill({ truck: inp.truck, stops: [{ id: 'x' }], items: inp.items.map(function (it) { var c = clone(it); c.stop = 'x'; return c; }), rules: inp.rules }, p.blocks, pool, p.done, p.idMax || 0); } catch (e) { return null; }
   Object.keys(r.left).forEach(function (k) { tot -= r.left[k]; });
+  if (tot > 0 && dokmeVar()) {   // konan kutular bir rolik yığınının yerini alıyorsa kazanç, dışarıda kalan rolik kadar azalır
+    E.yigin(inp, p.blocks.concat(r.blocks), clone(p.done), p.idMax || 0).unplaced.forEach(function (u) { tot -= u.qty; }); tot += rolik;
+  }
   if (tot > 0) ANY.r = { n: tot, blocks: r.blocks, left: r.left };
   return ANY.r;
 }
@@ -215,8 +251,8 @@ function onBetter(d) {
 // Yerleşimi etkileyen her şeyin özeti: aynı kaldıkça dizili plan bu listeye aittir
 function planSig() {
   var T = truckIn(ST.model), r = ST.model.rules;
-  return JSON.stringify([T.L, T.W, T.H, T.tol, T.side, T.doorW, T.doorH, r.mix, r.heavy, ST.model.stops.map(function (s) { return s.id; }), ST.model.items.map(function (it) {
-    return [it.id, it.stop, it.kind, it.l, it.w, it.h, it.qty, it.kg, it.pay, it.dik, it.yan, it.ters, it.yon, it.ustYok, it.zemin, it.kat, it.ustKg, it.yanMax];
+  return JSON.stringify([T.L, T.W, T.H, T.tol, T.side, T.doorW, T.doorH, T.tente, T.direk, T.rolH, r.mix, r.heavy, ST.model.stops.map(function (s) { return s.id; }), ST.model.items.map(function (it) {
+    return [it.id, it.stop, it.kind, it.l, it.w, it.h, it.qty, it.kg, it.pay, it.dik, it.yan, it.ters, it.yon, it.ustYok, it.zemin, it.kat, it.ustKg, it.yanMax, it.shape, it.cik];
   })]);
 }
 
@@ -228,9 +264,9 @@ function touch(plan) {
   if (ST.model.items.length && ST.plan.blocks.length && (ST.plan.manual || hasDone())) syncSoon();
   else recalcSoon();   // korunacak bir düzen yok: baştan dizilir
 }
-function unitVol(it) { var p = Math.max(0, num(it.pay)); return Math.max(0, num(it.l) + p) * Math.max(0, num(it.w) + p) * Math.max(0, num(it.h) + p); }
+function unitVol(it) { var p = Math.max(0, num(it.pay)); if (E.dokme(it)) return Math.PI / 4 * (num(it.w) + p) * (num(it.w) + p) * (num(it.l) + p); return Math.max(0, num(it.l) + p) * Math.max(0, num(it.w) + p) * Math.max(0, num(it.h) + p); }
 function itemVol(it) { return (num(it.l) > 0 && num(it.w) > 0 && num(it.h) > 0) ? Math.max(0, Math.floor(num(it.qty))) * unitVol(it) : 0; }
-function blockVol(b) { return b.n * (b.ox || b.ux) * (b.oy || b.uy) * (b.oz || b.uz); }
+function blockVol(b) { return b.rl ? b.n * b.ux * b.uy * b.uy * Math.PI / 4 : b.n * (b.ox || b.ux) * (b.oy || b.uy) * (b.oz || b.uz); }
 function blockKg(b) { var it = itemOf(b.item); return it ? b.n * Math.max(0, num(it.kg)) : 0; }
 function unplacedVol() { var v = 0; ST.plan.unplaced.forEach(function (u) { var it = itemOf(u.item); if (it) v += u.qty * unitVol(it); }); return v; }
 function placedOf(itemId) { var n = 0; ST.plan.blocks.forEach(function (b) { if (b.item === itemId) n += b.n; }); return n; }

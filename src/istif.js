@@ -295,11 +295,11 @@
   }
 
   /* ---------- yükleme sırası ---------- */
-  /* K: kutular kendi sırasıyla [{x,y,z,dx,dy,dz,order}] · U: rolik kümeleri, yerleşme sırasıyla [{id, x0, x1, r, order, P:[[y,z],…]}] · birlestir: aynı maldan aynı boydaki rolikler tek adım olsun
+  /* K: kutular kendi sırasıyla [{x,y,z,dx,dy,dz,order}] · U: rolik kümeleri, yerleşme sırasıyla [{id, x0, x1, r, order, P:[[y,z],…]}] · birlestir: aynı maldan aynı boydaki rolikler tek adım olsun · onceki (isteğe bağlı): tıra yüklenmiş kutular
      Kural: önce dayandıkları; bir durağın kutuları, sonra rolikleri; kabin tarafından başlanır. Kapı tarafındaki bir kutu yolunu kapatacaksa rolik ondan önce konur.
      Yerleşme sırasında sonradan gelen ince rolik, üstündeki kalın rolikten sonra da konabilir: aradaki deliğe kapı tarafından sokulur. Hem üstü hem kapı tarafı kapanacak rolik öne alınır.
      Dönen: [{ k: kutu no } | { u: [küme no, …] }, …] */
-  function sirala(K, U, birlestir) {
+  function sirala(K, U, birlestir, onceki) {
     var n = U.length, alt = [], ust = [], bekle = [], kutuSon = [], kutuOnce = [], kondu = [], out = [], N = [], ort = [], kap = [], kapK = [], hal = [], i, j, a, b;
     // N: bütün rolikler tek tek · ort[i], kap[i]: i kümesi yüklenince üstü · kapı tarafı kapanan rolikler · kapK[w]: w kutusunun kapı tarafını kapattıkları · hal: 1 üstü, 2 kapı tarafı kapandı
     for (i = 0; i < n; i++) {
@@ -322,12 +322,16 @@
       }
       if (tasir) { ust[i].push(j); alt[j].push(i); bekle[j]++; }
     }
+    // Kendisinden sonra gelmesi gereken kutu tıra yüklenmişse o rolik gecikmiştir: ilk fırsatta yüklenir
+    function gec(u) { return (onceki || []).some(function (k) { return k.order < u.order || (k.x >= u.x1 - 0.5 && u.P.some(function (p) { return kutuUzak(k, p) < u.r - 0.5; })); }); }
+    function kutuUzak(k, p) { var y = Math.max(k.y, Math.min(p[0], k.y + k.dy)) - p[0], z = Math.max(k.z, Math.min(p[1], k.z + k.dz)) - p[1]; return Math.sqrt(y * y + z * z); }
     U.forEach(function (u, m) {
+      if (gec(u)) kutuOnce[m] = 0;
       K.forEach(function (k, w) {
         var ox = kes(u.x0, u.x1, k.x, k.x + k.dx) > 0.5;
         if (k.order < u.order) kutuOnce[m] = Math.min(kutuOnce[m], w);   // önce inecek kutu, sonra inecek roliklerden sonra yüklenir (o roliği taşımıyorsa)
         u.P.forEach(function (p, no) {
-          var y = Math.max(k.y, Math.min(p[0], k.y + k.dy)), z = Math.max(k.z, Math.min(p[1], k.z + k.dz)), d = Math.sqrt((y - p[0]) * (y - p[0]) + (z - p[1]) * (z - p[1]));
+          var d = kutuUzak(k, p);
           if (!ox && d < u.r - 0.5 && k.x >= u.x1 - 0.5) { if (k.x - u.x1 < u.x1 - u.x0) kapK[w].push(u.p0 + no); kutuOnce[m] = Math.min(kutuOnce[m], w); }
           else if ((k.order >= u.order || (ox && p[1] > k.z + k.dz)) && (ox ? d < u.r + DEG : d < u.r - 0.5 && k.x + k.dx <= u.x0 + 0.5)) kutuSon[m] = Math.max(kutuSon[m], w);
         });
@@ -365,9 +369,27 @@
       }
       return l.length ? { l: l, tam: l.length === kal } : null;
     }
+    // Bölümdekiler konunca hem üstü hem kapı tarafı kapanacak rolik bölümde değilse, dayanakları hazır olduğunda o da bölüme alınır. Dönen: yeni gelen oldu mu
+    function gomulen(l, S, w) {
+      var bit = {}, oldu = false;
+      l.forEach(function (m) {
+        ort[m].forEach(function (v) { bit[v] = (bit[v] || hal[v]) | 1; });
+        kap[m].forEach(function (v) { bit[v] = (bit[v] || hal[v]) | 2; });
+      });
+      Object.keys(bit).forEach(function (v) {
+        var g = N[v], al = [], i;
+        if (bit[v] !== 3 || hal[v] === 3 || kondu[g] || S[g]) return;
+        for (al.push(g), i = 0; i < al.length; i++) {
+          if (kutuSon[al[i]] >= w) return;
+          alt[al[i]].forEach(function (m) { if (!kondu[m] && !S[m] && al.indexOf(m) < 0) al.push(m); });
+        }
+        al.forEach(function (m) { S[m] = true; }); oldu = true;
+      });
+      return oldu;
+    }
     // S içindeki kümeleri kabinden kapıya, bölüm bölüm yükler; en içteki bitmeden kapı tarafındakine geçilmez. O bölümde bütünüyle konabilen takım öne alınır: adım sayısı az kalır.
     // birlestir yoksa verilen sıra korunur.
-    function koy(S) {
+    function koy(S, sira) {
       for (;;) {
         var en = null, t, h, m, x, z, c, ic = Infinity;
         for (m = 0; m < n && birlestir; m++) if (S[m] && !kondu[m]) ic = Math.min(ic, U[m].x1);
@@ -384,6 +406,7 @@
           if (!birlestir) break;
         }
         if (!en) return;
+        if (en.kap && gomulen(en.l, S, sira)) continue;
         en.l.forEach(function (m) { kondu[m] = true; kapat(ort[m], 1); kapat(kap[m], 2); ust[m].forEach(function (w) { bekle[w]--; }); });
         out.push({ u: en.l });
       }
@@ -391,13 +414,14 @@
     K.forEach(function (k, w) {
       var S = [], q = [], m;
       for (m = 0; m < n; m++) if (!kondu[m] && kutuOnce[m] <= w && kutuSon[m] < w) { S[m] = true; q.push(m); }
+      for (m = birlestir ? 0 : S.length - 1; m-- > 0;) if (!kondu[m] && !S[m] && kutuSon[m] < w) { S[m] = true; q.push(m); }   // verilen sıra korunur: öndekiler geride bırakılmaz
       while (q.length) alt[q.pop()].forEach(function (m2) { if (!kondu[m2] && !S[m2]) { S[m2] = true; q.push(m2); } });   // altındakiler de birlikte
       for (m = 0; m < n; m++) if (S[m] && kutuSon[m] >= w) { S[m] = false; }   // dayandığı kutu daha gelmedi
-      if (S.length) koy(S);
+      if (S.length) koy(S, w);
       out.push({ k: w }); kapat(kapK[w], 2);
     });
     var hep = []; for (i = 0; i < n; i++) hep.push(true);
-    koy(hep);
+    koy(hep, K.length);
     for (i = 0; i < n; i++) if (!kondu[i]) out.push({ u: [i] });
     return out;
   }
@@ -433,23 +457,27 @@
     R.forEach(function (q) {
       var B = q.x1 - q.x0;
       for (var i = 0; i < R.length; i++) { var p = R[i]; if (p.z > q.z && Math.abs(p.y - q.y) < p.r + q.r * 0.5 && kes(p.x0, p.x1, q.x0, q.x1) > 0.4 * B) return; }
-      ist.push({ a: q.x0 + 0.18 * B, b: q.x1 - 0.18 * B, m: (q.x0 + q.x1) / 2 });
+      ist.push({ a: q.x0 + 0.18 * B, b: q.x1 - 0.18 * B, a2: q.x0 + 0.105 * B, b2: q.x1 - 0.105 * B, m: (q.x0 + q.x1) / 2 });
     });
-    function yer(d) {   // ortak bölümün içinde, tuttuğu roliklerin ortalarına en yakın boş yer
+    function yer(d) {   // ortak bölümün içinde, tuttuğu roliklerin ortalarına en yakın boş yer. Kısa rolikte direklerin arası darsa roliğin ucuna biraz daha yaklaşılır
       var m = Math.max(d.a, Math.min(d.b, d.t / d.n)), en = { x: Math.round((d.a + d.b) * 5) / 10, c: Infinity, uz: 0 };
-      for (var x = Math.ceil(d.a); x <= d.b; x++) {
-        var uz = Infinity; dolu.forEach(function (v) { uz = Math.min(uz, Math.abs(v - x)); });
-        var c = Math.abs(x - m) + (uz < 10 ? 1000 - uz : 0);
-        if (c < en.c) en = { x: x, c: c, uz: uz };
+      function bak(a, b) {
+        for (var x = Math.ceil(a); x <= b; x++) {
+          var uz = Infinity; dolu.forEach(function (v) { uz = Math.min(uz, Math.abs(v - x)); });
+          var c = Math.abs(x - m) + (uz < 10 ? 5000 - 300 * uz : 0);   // direğe 10 cm'den yakınsa önce ondan uzaklaşmaya bakılır
+          if (c < en.c) en = { x: x, c: c, uz: uz };
+        }
       }
+      bak(d.a, d.b);
+      if (en.uz < 8) bak(d.a2, d.b2);
       return en;
     }
     ist.sort(function (p, q) { return p.b - q.b || p.a - q.a; });
     ist.forEach(function (s) {   // önce biten bölümün sonundan geçen kayış, orayı içine alan bütün bölümleri tutar
-      var d = G[G.length - 1], b = d && { a: Math.max(d.a, s.a), b: d.b, t: d.t + s.m, n: d.n + 1 };
-      if (d && b.a <= b.b && yer(b).uz >= 8) G[G.length - 1] = b; else G.push({ a: s.a, b: s.b, t: s.m, n: 1 });
+      var d = G[G.length - 1], b = d && { a: Math.max(d.a, s.a), b: d.b, a2: Math.max(d.a2, s.a2), b2: Math.min(d.b2, s.b2), t: d.t + s.m, n: d.n + 1 };
+      if (d && b.a <= b.b && yer(b).uz >= 8) G[G.length - 1] = b; else G.push({ a: s.a, b: s.b, a2: s.a2, b2: s.b2, t: s.m, n: 1 });
     });
-    return G.map(function (d) { return yer(d).x; });
+    return G.map(function (d) { return yer(d).x; }).filter(function (x, i, l) { return l.indexOf(x) === i; });   // iki bölüm aynı yeri seçtiyse tek kayış ikisini de tutar
   }
   // Verilen boyda kayışın geçtiği hat: bir yandaki kancadan yükün üstünden öbür yandaki kancaya
   function kayisHatti(x, R, K, W) {
@@ -493,7 +521,7 @@
 
   /* Bütün sabitleme listesi. T: { L, W, H, tente, kapak, baba:[…], cadir:[…], direk, destek, yL, yR } · K: kutular (step'leriyle) · R: rolikler (step'leriyle)
      once: bu adımdan önce · sonra: bu adımdan sonra yapılır.
-     direk: { x, yan (0 sol, 1 sağ), z0, z1, once } · girgir: { x, yer ('rolik'|'demir'), hat, sonra } · stanga: { x, z, yon, kim (mal), sonra } · takoz: { tur, x,y,z,dx,dy,dz, once } */
+     direk: { x, yan (0 sol, 1 sağ), z0, z1, once } · girgir: { x, yer ('rolik'|'demir'), hat, sonra } · stanga: { x, z, yon, kim (mal), sonra, once (varsa: o adımdan önce takılır) } · takoz: { tur, x,y,z,dx,dy,dz, once } */
   function sabitle(T, K, R) {
     var out = { direk: [], girgir: [], stanga: [], takoz: [] }, dem = K.filter(function (b) { return b.demir && b.z < 0.05; }), i;
     function enCok(l, f) { var m = 0; l.forEach(function (q) { m = Math.max(m, f(q)); }); return m; }
@@ -619,6 +647,14 @@
     girgirlar(R, dx.concat(T.baba)).forEach(function (x) {
       var g = R.filter(function (q) { return x > q.x0 && x < q.x1; }), k = K.filter(function (b) { return x > b.x && x < b.x + b.dx; });
       out.girgir.push({ x: x, yer: 'rolik', hat: kayisHatti(x, g, k, T.W), sonra: enCok(g, adim) });
+    });
+    // Kabin tarafındaki ştanga, dayanacak mal konmadan önce takılır: mal konunca oraya ulaşılmaz. Önündeki yere sonradan mal girecekse beklenir, iş bitince takılır.
+    out.stanga.forEach(function (s) {
+      if (s.yon > 0) return;
+      var ilk = Infinity, on = 0;
+      K.forEach(function (b) { if (b.x < s.x - 0.5) on = Math.max(on, b.step); else if (b.x < s.x + 100 && b.z < s.z && b.z + b.dz > s.z) ilk = Math.min(ilk, b.step); });   // altından öne uzanan mal da önündedir
+      R.forEach(function (q) { if (q.x0 < s.x - 0.5) on = Math.max(on, adim(q)); else if (q.x0 < s.x + 100 && Math.abs(q.z - s.z) < q.r + CUBUK) ilk = Math.min(ilk, adim(q)); });
+      if (ilk < Infinity && on < ilk) s.once = ilk;
     });
     out.girgir.sort(function (a, b) { return a.x - b.x; }); out.stanga.sort(function (a, b) { return a.x - b.x || a.z - b.z; });
     return out;

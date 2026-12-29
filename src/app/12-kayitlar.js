@@ -205,7 +205,7 @@ function renderHead() { $('planNameT').textContent = ST.model.name || 'Plan'; di
 function renderStepUI() { renderStepper(); renderStepCard(); renderAdimlar(); renderLine(); }
 function renderPlan() {
   ST.alerts = ST.model.items.length ? buildAlerts() : [];
-  renderBanner(); renderStepUI(); renderKpis(); renderAlerts(); renderOuts(); renderWeight(); renderStopTable(); renderTabs();
+  renderBanner(); renderStepUI(); renderSabit(); renderKpis(); renderAlerts(); renderOuts(); renderWeight(); renderStopTable(); renderTabs();
 }
 function renderAll() {
   renderHead(); renderPlan(); renderYuk(); renderDorse(); syncTruck(); syncViewer(); renderKayitlar();

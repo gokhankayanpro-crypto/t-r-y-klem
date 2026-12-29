@@ -1,6 +1,6 @@
 /* ---------- Excel'den aktarma ---------- */
 // code: malın kodu · stopCode: durağın kodu (ikisi ayrı sütun)
-var IMP_F = [['', 'Kullanma'], ['code', 'Mal kodu'], ['name', 'Mal adı'], ['firm', 'Firma'], ['dims', 'Ölçü (40x60x40)'], ['l', 'Boy'], ['w', 'En'], ['h', 'Yükseklik'], ['qty', 'Adet'], ['kg', 'Kg (adet başı)'], ['kgT', 'Kg (satır toplamı)'], ['stop', 'Durak'], ['stopCode', 'Durak kodu'], ['kind', 'Tür'], ['pay', 'Şişme payı'], ['note', 'Not'], ['adrCls', 'ADR sınıfı'], ['adrUn', 'UN no']];
+var IMP_F = [['', 'Kullanma'], ['code', 'Mal kodu'], ['name', 'Mal adı'], ['firm', 'Firma'], ['dims', 'Ölçü (40x60x40)'], ['l', 'Boy'], ['w', 'En'], ['h', 'Yükseklik'], ['cap', 'Çap (rolik)'], ['qty', 'Adet'], ['kg', 'Kg (adet başı)'], ['kgT', 'Kg (satır toplamı)'], ['stop', 'Durak'], ['stopCode', 'Durak kodu'], ['kind', 'Tür'], ['pay', 'Şişme payı'], ['note', 'Not'], ['adrCls', 'ADR sınıfı'], ['adrUn', 'UN no'], ['cik', 'Demirin ucundaki çıkıntı']];
 function fold(s) { return String(s == null ? '' : s).toLocaleLowerCase('tr-TR').replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c').trim(); }
 // Başlıktan sütunun ne olduğunu tahmin eder. prev: soldaki sütunun tahmini ("Durak" sütununun sağındaki yalın "Kod" durağın kodudur)
 function guessCol(h, prev) {
@@ -12,6 +12,8 @@ function guessCol(h, prev) {
   if (/yukseklik|^yuk\.$|height|^h$/.test(t)) return 'h';   // "Yük." yükseklik kısaltmasıdır; noktasız "Yük" başlığı yükseklik sayılmaz
   if (/^boy|uzunluk|length|^l$/.test(t)) return 'l';
   if (/^en$|^en |genislik|width|^w$/.test(t)) return 'w';
+  if (/\bcapi?\b|diameter/.test(t)) return 'cap';
+  if (/cikinti/.test(t)) return 'cik';
   if (/adet|aded|miktar|sayi|qty|quantity|^kap\b/.test(t)) return 'qty';
   if (/\bkg\b|agirlik|weight|kilo/.test(t)) return /toplam|total|tum/.test(t) ? 'kgT' : 'kg';   // "Toplam Kg" satırın tamamının ağırlığıdır, adede bölünür
   if (/barkod|barcode|artikel|\bsku\b|\bean\b/.test(t)) return 'code';
@@ -113,12 +115,15 @@ function impRow(row, find) {
     var ns = String(v.dims).match(/\d[\d.,]*/g) || [];
     if (ns.length >= 3) { o.l = olcu(ns[0]) * k; o.w = olcu(ns[1]) * k; o.h = olcu(ns[2]) * k; }
   } else { o.l = olcu(v.l) * k; o.w = olcu(v.w) * k; o.h = olcu(v.h) * k; }
+  var cap = olcu(v.cap) * k;
+  if (cap > 0) o.w = o.h = cap;
   ['l', 'w', 'h'].forEach(function (q) { o[q] = Math.max(0, Math.round(o[q] * 10) / 10) || 0; });
   var q = trNum(v.qty); o.qty = q >= 1 ? Math.floor(q) : 1;
   // Ağırlık: adet başı sütunu doluysa o alınır; yoksa satır toplamı adede bölünür (gram hassasiyetinde)
   var kg = trNum(v.kg), kt = trNum(v.kgT);
   o.kg = kg > 0 ? kg : kt > 0 ? Math.round(kt / o.qty * 1000) / 1000 : 0;
   var py = trNum(v.pay); o.pay = py > 0 ? py * k : 0;
+  o.cik = Math.max(0, olcu(v.cik) * k);
   o.code = str(v.code, 60).trim(); o.name = str(v.name, 60).trim(); o.firm = str(v.firm, 60).trim(); o.note = str(v.note, 80).trim();
   o.adsiz = fold(v.stop) === 'adsiz durak' && !fold(v.stopCode);   // bu programın verdiği dosyada adı ve kodu yazılmamış durak
   o.stop = fold(v.stop) === 'adsiz durak' ? '' : v.stop; o.stopCode = v.stopCode;
@@ -126,13 +131,22 @@ function impRow(row, find) {
   var ac = String(v.adrCls == null ? '' : v.adrCls).replace(',', '.').match(/\d(\.\d)?/);
   o.adrCls = ac && ADR_CLS.indexOf(ac[0]) >= 0 ? ac[0] : '';
   o.adrUn = String(v.adrUn == null ? '' : v.adrUn).replace(/\D/g, '').slice(0, 4);
-  var kindT = fold(v.kind), kind = /palet/.test(kindT) ? 'palet' : /demir|boru|makara|rulo|profil|diger/.test(kindT) ? 'diger' : /ozel|arac|makine/.test(kindT) ? 'ozel' : kindT ? 'koli' : '';
+  // Rolik yazan satır rolik olur ("Paletli rolik", "Rolik paketi" de bilinir). Tür yazmıyorsa çapı olan mal roliktir.
+  var kindT = fold(v.kind), rolik = /rolik|rulo|\btop(u|lari)?\b/.test(kindT) || (!kindT && cap > 0);
+  var kind = rolik ? 'rolik' : /cuval|torba/.test(kindT) ? 'cuval' : /palet/.test(kindT) ? 'palet' : /demir|celik|profil|kiris/.test(kindT) ? 'demir' : /boru|varil|makara|diger/.test(kindT) ? 'diger' : /ozel|arac|makine/.test(kindT) ? 'ozel' : kindT ? 'koli' : '';
+  o.shape = rolik ? (/palet/.test(kindT) ? 'paletli' : /paket|strec/.test(kindT) ? 'paket' : 'tek') : '';
+  if (rolik && o.shape !== 'paletli') {   // üç ölçüden ikisi aynıysa çap odur; boy hangisi olursa olsun
+    var d3 = [o.l, o.w, o.h];
+    if (o.l > 0 && o.h > 0 && o.w > 0 && o.w !== o.h) { if (o.l === o.w) d3 = [o.h, o.w]; else if (o.l === o.h) d3 = [o.w, o.h]; else d3 = [o.l, Math.max(o.w, o.h)]; }
+    o.l = d3[0]; o.w = o.h = d3[1] || d3[2] || 0;
+  }
   var t = o.code && find ? find(o.code) : null;
-  if (t && (!kind || kind === t.kind) && (!sizeOk(o) || (num(t.l) === o.l && num(t.w) === o.w && num(t.h) === o.h))) {   // aynı mal: ölçüler ve istif kuralları kayıttan
-    o.tpl = t; o.kind = t.kind; o.l = num(t.l); o.w = num(t.w); o.h = num(t.h);
+  if (t && (!kind || (kind === t.kind && (!rolik || o.shape === t.shape))) && (!sizeOk(o) || (num(t.l) === o.l && num(t.w) === o.w && num(t.h) === o.h))) {   // aynı mal: ölçüler ve istif kuralları kayıttan
+    o.tpl = t; o.kind = t.kind; o.shape = t.shape; o.l = num(t.l); o.w = num(t.w); o.h = num(t.h);
     ['name', 'firm', 'note', 'adrCls', 'adrUn'].forEach(function (f) { if (!o[f]) o[f] = str(t[f], 200); });
     if (!o.kg) o.kg = num(t.kg);
     if (!o.pay) o.pay = num(t.pay);
+    if (!o.cik) o.cik = num(t.cik);
   } else o.kind = kind || 'koli';
   return (!o.name && !o.code && !(o.l > 0)) ? null : o;
 }
@@ -142,14 +156,14 @@ function impPreview() {
   for (var i = 0; i < data.length && !o; i++) o = impRow(data[i], findByCode);
   if (!o) return 'Bu eşleştirmeyle okunacak satır bulunamadı.';
   a = ['<b>' + esc(itemName(o)) + '</b>'].concat(itemIds(o).map(esc));
-  a.push(sizeOk(o) ? KINDS[o.kind].t + ' ' + cm(o.l) + ' × ' + cm(o.w) + ' × ' + cm(o.h) + ' cm' + (o.tpl ? ' (kayıtlı maldan)' : '') : '<b>ölçü okunamadı</b>', '<b>' + n0(o.qty) + '</b> adet',
+  a.push(sizeOk(o) ? turAdi(o) + ' ' + sizeText(o) + (o.tpl ? ' (kayıtlı maldan)' : '') : '<b>ölçü okunamadı</b>', '<b>' + n0(o.qty) + '</b> adet',
     o.kg > 0 ? 'tanesi <b>' + NF3.format(o.kg) + ' kg</b>, toplam ' + n0(o.kg * o.qty) + ' kg' : 'ağırlık yok');
   if (o.stop || o.stopCode) a.push('durak ' + esc([o.stop, o.stopCode].filter(Boolean).join(' ')));
   return 'İlk satır şöyle okunacak: ' + a.join(', ') + '.';
 }
 function impApply() {
   var m = ST.model, data = IMP.header ? IMP.rows.slice(1) : IMP.rows, map = IMP.map, added = 0, newStops = 0, miss = 0, recs = Object.create(null), idx = codeIndex(), kept = 0, ust = null;
-  var dims = map.indexOf('dims') >= 0 || (map.indexOf('l') >= 0 && map.indexOf('w') >= 0 && map.indexOf('h') >= 0);
+  var dims = map.indexOf('dims') >= 0 || (map.indexOf('l') >= 0 && map.indexOf('w') >= 0 && map.indexOf('h') >= 0) || (map.indexOf('l') >= 0 && map.indexOf('cap') >= 0);
   if (!dims && map.indexOf('code') < 0) { toast('Boy, en ve yükseklik sütunlarını (ya da tek "Ölçü" sütununu) seçin.'); return; }
   function find(code) { return idx[normCode(code)] || null; }
   function stopFor(name, code, adsiz) {
@@ -174,7 +188,8 @@ function impApply() {
     ust = ust && !o.adsiz && !fold(o.stop) && !fold(o.stopCode) ? ust : stopFor(o.stop, o.stopCode, o.adsiz);
     var sid = ust.id, it = o.tpl ? tplToItem(o.tpl, sid) : defItem(o.kind, sid);
     it.id = uid('i') + added;
-    ['l', 'w', 'h', 'qty', 'kg', 'pay', 'code', 'name', 'firm', 'note', 'adrCls', 'adrUn'].forEach(function (f) { it[f] = o[f]; });
+    ['l', 'w', 'h', 'qty', 'kg', 'pay', 'code', 'name', 'firm', 'note', 'adrCls', 'adrUn', 'cik'].forEach(function (f) { it[f] = o[f]; });
+    if (o.shape) it.shape = o.shape;
     fixItemFields(it);
     m.items.push(it); added++;
     if (!sizeOk(it)) miss++;

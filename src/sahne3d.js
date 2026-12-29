@@ -16,23 +16,52 @@ var Viewer3D = (function () {
   var FS_HEAD = [
     '#ifdef GL_FRAGMENT_PRECISION_HIGH', 'precision highp float;', '#else', 'precision mediump float;', '#endif',
     'varying vec3 vCol; varying vec2 vUV; varying vec2 vSize; varying float vState; varying float vShade;',
-    'uniform vec3 uEdge; uniform vec3 uHi; uniform vec3 uBad; uniform vec3 uDim; uniform float uPx; uniform float uLine;'
+    'uniform vec3 uEdge; uniform vec3 uHi; uniform vec3 uBad; uniform vec3 uDim; uniform float uPx; uniform float uLine; uniform float uA;'
   ].join('\n');
+  // Köşenin durumu (vState): birler basamağı 0 olağan, 1 soluk, 2 seçili, 3 düz (çizgisiz), 4 geçersiz yer; onlar basamağı yüzeyin dokusu:
+  // 1 yuvarlak mal, 2 rolik, 3 streçli rolik paketi, 4 paletli roliğin ucu, 5 paletli roliğin yanı, 6 çuval
   var FS_BODY = [
+    // Roliğin ucu: sarım izi, karton boru, ortadaki delik. r: merkezden uzaklık (kenarda 1), w: bir pikselin payı
+    'vec3 rolikUcu(vec3 c, float r, float w) {',
+    '  c = mix(c, c * 0.74, smoothstep(0.60 - w, 0.60 + w, r) * (1.0 - smoothstep(0.67 - w, 0.67 + w, r)));',
+    '  c = mix(vec3(0.74, 0.58, 0.38), c, smoothstep(0.27 - w, 0.27 + w, r));',
+    '  return mix(vec3(0.13, 0.11, 0.10), c, smoothstep(0.16 - w, 0.16 + w, r));',
+    '}',
+    // Birbirinin arasına oturmuş roliklerde en yakın merkeze uzaklık (yarıçap 1). q: roliğin çapı 1 birim, en: yüzün eni
+    'float petek(vec2 q, float en) {',
+    '  float j = floor((q.y - 0.5) / 0.866), d = 9.0;',
+    '  for (int i = 0; i < 2; i++) {',
+    '    float m = j + float(i), tek = mod(m + 2.0, 2.0) > 0.5 ? 0.5 : 0.0, x = clamp(floor(q.x - tek) + 0.5 + tek, 0.5 + tek, en - 0.5 - tek);',
+    '    d = min(d, length(q - vec2(x, 0.5 + m * 0.866)));',
+    '  }',
+    '  return d * 2.0;',
+    '}',
     'void main(){',
-    '  float rod = step(9.5, vState), st = vState - 10.0 * rod;',   // 10 eklenmişse yuvarlak mal: kutu çizgileri yok, yalnız uçların çemberi
+    '  float tur = floor(vState / 10.0 + 0.01), st = vState - 10.0 * tur, rolik = (tur > 1.5 && tur < 3.5) ? 1.0 : 0.0, uc = rolik * step(1.5, vSize.x);',
+    '  vec2 fw = FW;',
     '  vec3 base = vCol;',
+    '  if (uc > 0.5) {',
+    '    float r = length(vUV), w = max(fw.x, fw.y);',
+    '    if (tur > 2.5) {',   // streçle sarılı yedi ince rolik
+    '      float a = floor(atan(vUV.y, vUV.x) / 1.0471976 + 0.5) * 1.0471976;',
+    '      r = 3.0 * (r < 0.3334 ? r : length(vUV - 0.66667 * vec2(cos(a), sin(a)))); w *= 3.0;',
+    '      base = mix(rolikUcu(base, r, w), base * 0.42, smoothstep(0.90 - w, 0.90 + w, r));',
+    '    } else base = rolikUcu(base, r, w);',
+    '  } else if (tur > 2.5 && tur < 3.5) base = mix(base * (0.80 + 0.22 * abs(sin(vUV.y * 18.849556))), vec3(1.0), 0.06);',
+    '  else if (tur > 3.5 && tur < 4.5) { float r = petek(vUV, vSize.x), w = 2.0 * max(fw.x, fw.y); base = mix(rolikUcu(base, r, w), base * 0.42, smoothstep(0.90 - w, 0.90 + w, r)); }',
+    '  else if (tur > 4.5 && tur < 5.5) base = mix(base * (0.72 + 0.30 * abs(sin(vUV.y * 3.1415927))), base * 0.94, smoothstep(0.2, 0.6, fw.y));',
+    '  else if (tur > 5.5) { vec2 f = abs(fract(vUV) - 0.5) * 2.0; f = f * f * f; base *= 1.05 - 0.36 * max(f.x * f.x, f.y * f.y) - 0.10 * f.x * f.y; }',
     '  if (st > 0.5 && st < 1.5) base = mix(base, uDim, 0.62);',
     '  vec3 col = base * vShade;',
-    '  if (st > 2.5 && st < 3.5) { gl_FragColor = vec4(col, 1.0); return; }',
-    '  vec2 fw = FW;',
+    '  if (st > 2.5 && st < 3.5) { gl_FragColor = vec4(col * uA, uA); return; }',
     '  vec2 dist = abs(fract(vUV + 0.5) - 0.5) / fw;',
     '  vec2 fade = 1.0 - smoothstep(0.12, 0.36, fw);',
     '  float wl = 0.5 * uPx;',
     '  vec2 ln = (1.0 - smoothstep(wl, wl + 1.0, dist)) * fade;',
-    '  col = mix(col, col * 0.55, max(ln.x, ln.y) * uLine * (1.0 - rod));',
+    '  if (tur > 0.5 && tur < 5.5) ln = vec2(0.0);',   // parça çizgileri yalnız kutu ve çuvalda
+    '  col = mix(col, col * 0.55, max(ln.x, ln.y) * uLine);',
     '  vec2 e = min(vUV, vSize - vUV) / fw;',
-    '  float de = min(e.x, e.y);',
+    '  float de = rolik > 0.5 ? (uc > 0.5 ? (3.0 - vSize.x) / FS : e.x) : min(e.x, e.y);',
     '  float hi = (st > 1.5 && st < 2.5) || st > 3.5 ? 1.0 : 0.0;',
     '  float bw = mix(1.0, 3.4, hi) * uPx;',
     '  float border = 1.0 - smoothstep(bw, bw + 1.0, de);',
@@ -40,7 +69,8 @@ var Viewer3D = (function () {
     '  col = mix(col, ec, border * mix(0.78, 1.0, hi));',
     '  float inner = (1.0 - smoothstep(uPx, uPx + 1.0, de)) * hi;',
     '  col = mix(col, uEdge, inner);',
-    '  gl_FragColor = vec4(col, 1.0);',
+    '  float al = uA < 1.0 ? mix(uA, 0.95, border) : 1.0;',
+    '  gl_FragColor = vec4(col * al, al);',
     '}'].join('\n');
 
   function m4mul(a, b) {
@@ -125,16 +155,82 @@ var Viewer3D = (function () {
     }
   };
 
-  function truckGeo(T, pal) {
-    var g = new Geo(), L = T.L, W = T.W, H = T.H, lx = L / 100, wy = W / 100, hz = H / 100, t = 4;
-    g.box(0, 0, -10, L, W, 0, pal.floor, lx, wy, 0.1, 0);
+  // Dökme rolik: dorse boyunca yatan silindir. Uçlarda vUV dairedeki yeri, vSize.x kenara yakınlığı (2 orta, 3 kenar) taşır; boru ve sarım izini gölgelendirici çizer.
+  Geo.prototype.rol = function (x0, x1, y, z, r, c, st, N) {
+    for (var i = 0; i < N; i++) {
+      var a0 = i / N * 2 * Math.PI, a1 = (i + 1) / N * 2 * Math.PI, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1), v0 = i / N, v1 = (i + 1) / N;
+      var n0 = [0, c0, s0], n1 = [0, c1, s1], y0 = y + r * c0, z0 = z + r * s0, y1 = y + r * c1, z1 = z + r * s1;
+      this.v([x0, y0, z0], n0, c, 0, v0, 1, 1, st); this.v([x1, y1, z1], n1, c, 1, v1, 1, 1, st); this.v([x1, y0, z0], n0, c, 1, v0, 1, 1, st);
+      this.v([x0, y0, z0], n0, c, 0, v0, 1, 1, st); this.v([x0, y1, z1], n1, c, 0, v1, 1, 1, st); this.v([x1, y1, z1], n1, c, 1, v1, 1, 1, st);
+      this.v([x1, y, z], [1, 0, 0], c, 0, 0, 2, 2, st); this.v([x1, y0, z0], [1, 0, 0], c, c0, s0, 3, 2, st); this.v([x1, y1, z1], [1, 0, 0], c, c1, s1, 3, 2, st);
+      this.v([x0, y, z], [-1, 0, 0], c, 0, 0, 2, 2, st); this.v([x0, y1, z1], [-1, 0, 0], c, c1, s1, 3, 2, st); this.v([x0, y0, z0], [-1, 0, 0], c, c0, s0, 3, 2, st);
+    }
+  };
+  function ton(c, k) { return [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)]; }
+  var OYNA = [1, 0.92, 1.05, 0.96, 1.08, 0.89, 1.02], TAHTA = [0.70, 0.54, 0.34];   // OYNA: yan yana duran aynı renk rolikler birbirinden ayrılsın
+  // Paletli rolik: tahta palet, üstünde birbirinin arasına oturmuş rolikler (yüzeye çizilir; parça başına iki kutu)
+  Geo.prototype.paletli = function (x, y, z, l, w, h, c, st) {
+    var g = this, t = Math.min(14, h * 0.15), n = Math.max(1, Math.round(w / 20)), D = w / n, s = Math.max(1, 1 + Math.floor(((h - t) / D - 1) / 0.866 + 0.25)), e = 1 + (s - 1) * 0.866, x1 = x + l, y1 = y + w, z0 = z + t, z1 = z + h, tk = st === 1 ? 1 : 0;
+    g.box(x, y, z, x1, y1, z0, TAHTA, 3, 3, 1, st === 2 || st === 4 ? st : tk);
+    g.quad([x, y, z1], [x1, y, z1], [x1, y1, z1], [x, y1, z1], [0, 0, 1], c, 1, n, [[0, 0], [1, 0], [1, n], [0, n]], 50 + st);
+    g.quad([x, y, z0], [x, y1, z0], [x1, y1, z0], [x1, y, z0], [0, 0, -1], c, 1, n, [[0, 0], [0, n], [1, n], [1, 0]], 50 + st);
+    g.quad([x1, y, z0], [x1, y1, z0], [x1, y1, z1], [x1, y, z1], [1, 0, 0], c, n, e, [[0, 0], [n, 0], [n, e], [0, e]], 40 + st);
+    g.quad([x, y, z0], [x, y, z1], [x, y1, z1], [x, y1, z0], [-1, 0, 0], c, n, e, [[0, 0], [0, e], [n, e], [n, 0]], 40 + st);
+    g.quad([x, y, z0], [x1, y, z0], [x1, y, z1], [x, y, z1], [0, -1, 0], c, 1, s, [[0, 0], [1, 0], [1, s], [0, s]], 50 + st);
+    g.quad([x, y1, z0], [x, y1, z1], [x1, y1, z1], [x1, y1, z0], [0, 1, 0], c, 1, s, [[0, 0], [0, s], [1, s], [1, 0]], 50 + st);
+  };
+  // Sabitleme parçaları. on: öne çıkarılmış (uzaktan seçilsin diye kalın çizilir)
+  var PARCA = {
+    kutu: function (g, p, c) { g.box(p.x, p.y, p.z, p.x + p.dx, p.y + p.dy, p.z + p.dz, c, 1, 1, 1, 3); },
+    direk: function (g, p, c) { var k = p.on ? 4 : 0; g.box(p.x - k, p.y, p.z, p.x + p.dx + k, p.y + p.dy, p.z + p.dz, c, 1, 1, 1, 3); },
+    stanga: function (g, p, c) {   // enine çubuk, iki ucunda pabuç
+      var r = p.on ? 6 : 3.5;
+      g.rod(p.x - r, p.y + 2, p.z - r, p.x + r, p.y + p.dy - 2, p.z + r, c, 1, 3, 10);
+      [p.y, p.y + p.dy - 3].forEach(function (y) { g.box(p.x - r - 3, y, p.z - r - 3, p.x + r + 3, y + 3, p.z + r + 3, ton(c, 0.5), 1, 1, 1, 3); });
+    },
+    girgir: function (g, p, c) {   // yükün üstünden aşan kayış
+      var P = p.hat, e = p.on ? 8 : 5, x0 = p.x - e, x1 = p.x + e, t = 1.2, D = [], i, u = [[0, 0], [1, 0], [1, 1], [0, 1]], k = ton(c, 0.16), m0 = x0 + e * 0.3, m1 = x1 - e * 0.3;   // iki kenarı koyu: her renk malın üstünde seçilsin
+      for (i = 0; i < P.length; i++) { var a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], l = Math.sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])) || 1; D.push([P[i][0] - (b[1] - a[1]) / l * t, P[i][1] + (b[0] - a[0]) / l * t]); }
+      for (i = 0; i + 1 < P.length; i++) {
+        var q = P[i], r = P[i + 1], d = D[i], s = D[i + 1], m = Math.sqrt((s[0] - d[0]) * (s[0] - d[0]) + (s[1] - d[1]) * (s[1] - d[1])) || 1, n = [0, -(s[1] - d[1]) / m, (s[0] - d[0]) / m];
+        [[x0, m0, k], [m0, m1, c], [m1, x1, k]].forEach(function (w) {   // dış ve iç yüz
+          g.quad([w[0], d[0], d[1]], [w[1], d[0], d[1]], [w[1], s[0], s[1]], [w[0], s[0], s[1]], n, w[2], 1, 1, u, 3);
+          g.quad([w[0], q[0], q[1]], [w[0], r[0], r[1]], [w[1], r[0], r[1]], [w[1], q[0], q[1]], [0, -n[1], -n[2]], w[2], 1, 1, u, 3);
+        });
+        g.quad([x1, q[0], q[1]], [x1, r[0], r[1]], [x1, s[0], s[1]], [x1, d[0], d[1]], [1, 0, 0], k, 1, 1, u, 3);
+        g.quad([x0, q[0], q[1]], [x0, d[0], d[1]], [x0, s[0], s[1]], [x0, r[0], r[1]], [-1, 0, 0], k, 1, 1, u, 3);
+      }
+    }
+  };
+  function sabitGeo(list, pal) {
+    var g = new Geo();
+    list.forEach(function (p) { (PARCA[p.tur] || PARCA.kutu)(g, p, (pal.sabit && pal.sabit[p.tur]) || [0.5, 0.5, 0.5]); });
+    return new Float32Array(g.a);
+  }
+  // Bir yanın kapakları ve kapağın üstündeki çadır demirleri. K: { kapak, baba: [x], cadir: [z], y: yan duvarla yük alanı arasındaki pay }. Dönen: { a, n: kapakların köşe sayısı }
+  function kapakGeo(T, K, sag, pal) {
+    var g = new Geo(), B = K.baba, y0 = sag ? T.W + K.y + 2 : -K.y - 5, i, n;
+    if (K.kapak > 0) for (i = 0; i + 1 < B.length; i++) g.box(B[i] + 5, y0, 0, B[i + 1] - 5, y0 + 3, K.kapak, pal.kapak, 1, 1, 3, 0);
+    n = g.a.length / STRIDE;
+    K.cadir.forEach(function (z) { g.box(B[0], y0, z - 3, B[B.length - 1], y0 + 3, z + 3, pal.cadir, 1, 1, 1, 3); });
+    return { a: new Float32Array(g.a), n: n };
+  }
+
+  // K (isteğe bağlı): tenteli dorsenin kapak ve baba yerleri; verilince çadır babaların dışından geçer, babalar çizilir
+  function truckGeo(T, pal, K) {
+    var g = new Geo(), L = T.L, W = T.W, H = T.H, lx = L / 100, wy = W / 100, hz = H / 100, t = 4, d = K ? K.y + 8 : 0;
+    g.box(0, -d, -10, L, W + d, 0, pal.floor, lx, wy, 0.1, 0);
     g.quad([0, 0, 0], [0, W, 0], [0, W, H], [0, 0, H], [1, 0, 0], pal.wall, wy, hz, [[0, 0], [wy, 0], [wy, hz], [0, hz]], 0);
-    g.quad([0, 0, 0], [0, 0, H], [L, 0, H], [L, 0, 0], [0, 1, 0], pal.wall, lx, hz, [[0, 0], [0, hz], [lx, hz], [lx, 0]], 0);
-    g.quad([0, W, 0], [L, W, 0], [L, W, H], [0, W, H], [0, -1, 0], pal.wall, lx, hz, [[0, 0], [lx, 0], [lx, hz], [0, hz]], 0);
+    g.quad([0, -d, 0], [0, -d, H], [L, -d, H], [L, -d, 0], [0, 1, 0], pal.wall, lx, hz, [[0, 0], [0, hz], [lx, hz], [lx, 0]], 0);
+    g.quad([0, W + d, 0], [L, W + d, 0], [L, W + d, H], [0, W + d, H], [0, -1, 0], pal.wall, lx, hz, [[0, 0], [lx, 0], [lx, hz], [0, hz]], 0);
     var f = pal.frame;
     [[-t, -t], [L, -t], [-t, W], [L, W]].forEach(function (p) { g.box(p[0], p[1], -10, p[0] + t, p[1] + t, H + t, f, 1, 1, 1, 3); });
     g.box(-t, -t, H, L + t, 0, H + t, f, 1, 1, 1, 3); g.box(-t, W, H, L + t, W + t, H + t, f, 1, 1, 1, 3);
     g.box(-t, 0, H, 0, W, H + t, f, 1, 1, 1, 3); g.box(L, 0, H, L + t, W, H + t, f, 1, 1, 1, 3);
+    if (K) K.baba.forEach(function (x) {   // babalar: kapakların arasındaki dikmeler (baştaki ve sondaki köşe dikmesidir)
+      if (x < 10 || x > L - 10) return;
+      g.box(x - 5, -d, -10, x + 5, -d + 7, H, f, 1, 1, 1, 3); g.box(x - 5, W + d - 7, -10, x + 5, W + d, H, f, 1, 1, 1, 3);
+    });
     // şasi ve tekerlekler
     var kp = Math.min(Math.max(40, T.kp || 160), L - 40), ax = Math.min(T.ax || 925, L - 60), r = 50, zc = -22 - r;
     g.box(Math.max(0, kp - 60), W / 2 - 42, -24, L - 30, W / 2 + 42, -10, pal.cab, 1, 1, 1, 3);
@@ -154,18 +250,28 @@ var Viewer3D = (function () {
   // Yuvarlak malın her parçası tek tek çizilir. Parça çoğaldıkça silindir kabalaşır; 800'ü geçerse telefon yavaşlamasın diye kutu çizilir.
   function rodSides(list) {
     var n = 0;
-    list.forEach(function (b) { if (b.rnd != null) n += b.nx * b.ny * b.nz; });
+    list.forEach(function (b) { if (b.rnd != null && !b.rl) n += b.nx * b.ny * b.nz; });
     return n > 800 ? 0 : n > 400 ? 8 : n > 150 ? 12 : 18;
   }
+  // Dökme rolik hiçbir zaman kutu çizilmez: yığının neresinde boşluk olduğu görünsün
+  function rolSides(list) {
+    var n = 0;
+    list.forEach(function (b) { if (b.rl) n += b.rl.length / 2; });
+    return n > 900 ? 6 : n > 400 ? 8 : n > 150 ? 12 : 18;
+  }
   function blocksGeo(list) {
-    var g = new Geo(), N = rodSides(list), i, j, k, m;
+    var g = new Geo(), N = rodSides(list), R = rolSides(list), i, j, k, m;
     for (i = 0; i < list.length; i++) {
       var b = list[i], from = g.a.length;
-      if (b.rnd != null && N) {
-        var px = b.dx / b.nx, py = b.dy / b.ny, pz = b.dz / b.nz;
+      var px = b.dx / b.nx, py = b.dy / b.ny, pz = b.dz / b.nz;
+      if (b.rl) {
+        for (j = 0; j < b.rl.length; j += 2) g.rol(b.x + 0.3, b.x + b.dx - 0.3, b.y + b.rl[j], b.z + b.rl[j + 1], b.D / 2 - 0.15, ton(b.col, OYNA[(j / 2 + i) % 7]), (b.tur === 'paket' ? 30 : 20) + (b.st || 0), R);
+      } else if (b.tur === 'paletli') {
+        for (j = 0; j < b.nx; j++) for (k = 0; k < b.ny; k++) for (m = 0; m < b.nz; m++) g.paletli(b.x + j * px, b.y + k * py, b.z + m * pz, px, py, pz, b.col, b.st || 0);
+      } else if (b.rnd != null && N) {
         for (j = 0; j < b.nx; j++) for (k = 0; k < b.ny; k++) for (m = 0; m < b.nz; m++)
           g.rod(b.x + j * px, b.y + k * py, b.z + m * pz, b.x + (j + 1) * px, b.y + (k + 1) * py, b.z + (m + 1) * pz, b.col, b.rnd, b.st || 0, N);
-      } else g.box(b.x, b.y, b.z, b.x + b.dx, b.y + b.dy, b.z + b.dz, b.col, b.nx, b.ny, b.nz, b.st || 0);
+      } else g.box(b.x, b.y, b.z, b.x + b.dx, b.y + b.dy, b.z + b.dz, b.col, b.nx, b.ny, b.nz, (b.tur === 'cuval' ? 60 : 0) + (b.st || 0));
       b.verts = (g.a.length - from) / STRIDE;
     }
     return new Float32Array(g.a);
@@ -184,6 +290,27 @@ var Viewer3D = (function () {
     return t1 < 0 ? null : (t0 < 0 ? 0 : t0);
   }
 
+  // Işının dorse boyunca yatan roliğe (x0–x1, merkez y z, yarıçap r) değdiği uzaklık; değmiyorsa null
+  function rayRol(o, d, x0, x1, y, z, r) {
+    var a = d[1] * d[1] + d[2] * d[2], oy = o[1] - y, oz = o[2] - z, b = oy * d[1] + oz * d[2], c = oy * oy + oz * oz - r * r, t0 = -Infinity, t1 = Infinity, q, p, s;
+    if (a < 1e-12) { if (c > 0) return null; }
+    else { q = b * b - a * c; if (q < 0) return null; q = Math.sqrt(q); t0 = (-b - q) / a; t1 = (-b + q) / a; }
+    if (Math.abs(d[0]) < 1e-9) { if (o[0] < x0 || o[0] > x1) return null; }
+    else { p = (x0 - o[0]) / d[0]; s = (x1 - o[0]) / d[0]; t0 = Math.max(t0, Math.min(p, s)); t1 = Math.min(t1, Math.max(p, s)); }
+    return t0 > t1 || t1 < 0 ? null : Math.max(0, t0);
+  }
+  // Işının bloğa değdiği uzaklık. Rolik yığınında tek tek roliklere bakılır (dış kutusunun içi boş olabilir). haric: bakılmayacak rolik, ilk: herhangi biri yeter
+  function rayBlok(o, d, b, haric, ilk) {
+    var t = rayBox(o, d, b), en = null, i, u;
+    if (t === null || !b.rl) return t;
+    for (i = 0; i < b.rl.length; i += 2) {
+      if (i === haric) continue;
+      u = rayRol(o, d, b.x, b.x + b.dx, b.y + b.rl[i], b.z + b.rl[i + 1], b.D / 2);
+      if (u !== null && (en === null || u < en)) { en = u; if (ilk) return en; }
+    }
+    return en;
+  }
+
   // Bloğun yüzleri: n dışa bakan yön, a ve c yüzün iki kenarının ekseni (0 boy, 1 en, 2 yükseklik)
   var FACES = [{ n: [0, 0, 1], a: 0, c: 1 }, { n: [1, 0, 0], a: 1, c: 2 }, { n: [0, -1, 0], a: 0, c: 2 }, { n: [-1, 0, 0], a: 1, c: 2 }, { n: [0, 1, 0], a: 0, c: 2 }];
   // Etiketin yüzde denenecek yerleri: tamamı, yarıları, kenar şeritleri (yazı yönünde baş-son, yukarı yönünde alt-üst; -1…1)
@@ -192,7 +319,8 @@ var Viewer3D = (function () {
 
   /* ---------- görüntüleyici ---------- */
   // opts: host (kap), gl (canvas), ov (2B üst katman canvas), onTap(id), onLabel(mal), avoid() (üstteki düğmelerin yerleri), dragOn(), onDrag(phase,id,pt), size:{w,h,dpr}
-  // Blok: {id, x,y,z,dx,dy,dz, nx,ny,nz, col, st, label (adım no), key (mal), lines (etikette yazacaklar), top (öne çıkar), out (tırın dışında), rnd (yuvarlak mal: eksen 0 boy, 1 en)}
+  // Blok: {id, x,y,z,dx,dy,dz, nx,ny,nz, col, st, label (adım no), key (mal), lines (etikette yazacaklar), top (öne çıkar), out (tırın dışında), rnd (yuvarlak mal: eksen 0 boy, 1 en),
+  // rl (dökme rolik: her rolik için bloğun köşesinden y, z), D (roliğin çapı), tur ('paket', 'paletli', 'cuval': yüzeyin dokusu)}
   function create(opts) {
     var canvas = opts.gl, gl = null;
     try { gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: !!opts.keep }); } catch (e) { gl = null; }
@@ -201,17 +329,17 @@ var Viewer3D = (function () {
     var prog;
     try {
       var fs = (ext ? '#extension GL_OES_standard_derivatives : enable\n' : '') + FS_HEAD + '\n' +
-        FS_BODY.replace('FW', ext ? 'max(fwidth(vUV), vec2(0.00001))' : 'vec2(0.03)');
+        FS_BODY.replace('FW', ext ? 'max(fwidth(vUV), vec2(0.00001))' : 'vec2(0.03)').replace('FS', ext ? 'max(fwidth(vSize.x), 0.00001)' : '0.03');
       prog = link(gl, VS, fs);
     } catch (e2) { return null; }
     var U = {};
-    ['uMVP', 'uEdge', 'uHi', 'uBad', 'uDim', 'uPx', 'uLine'].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
-    var bufT = gl.createBuffer(), bufB = gl.createBuffer(), nT = 0, nB = 0, nTop = 0;
+    ['uMVP', 'uEdge', 'uHi', 'uBad', 'uDim', 'uPx', 'uLine', 'uA'].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
+    var bufT = gl.createBuffer(), bufB = gl.createBuffer(), bufS = gl.createBuffer(), bufK = [gl.createBuffer(), gl.createBuffer()], nT = 0, nB = 0, nTop = 0, nS = 0, nK = [[0, 0], [0, 0]];
 
     var S = {
-      truck: { L: 1360, W: 240, H: 285, kp: 160, ax: 925 }, blocks: [], all: [], pile: null, view: '3d', nums: true, names: false, hiId: null, lab: null, labMs: 0, labAt: 0, labTm: 0, callAt: {}, hits: [],
+      truck: { L: 1360, W: 240, H: 285, kp: 160, ax: 925 }, blocks: [], all: [], pile: null, view: '3d', nums: true, names: false, hiId: null, lab: null, labMs: 0, labAt: 0, labTm: 0, callAt: {}, hits: [], sabit: null, cati: null, catiK: '', sabOn: false,
       cam: { th: -38 * DEG, ph: 24 * DEG, dist: 3000, t: [680, 120, 100], ortho: false },
-      pal: { floor: [.68, .72, .78], wall: [.86, .88, .91], frame: [.34, .4, .49], tire: [.16, .2, .26], cab: [.58, .64, .72], edge: [.06, .09, .14], hi: [1, 1, 1], bad: [.82, .23, .23], dim: [.82, .85, .89], bg: null, ink: '#0f1b2d', halo: '#ffffff', font: 'system-ui, sans-serif' },
+      pal: { kapak: [.95, .95, .95], cadir: [.55, .55, .55], floor: [.68, .72, .78], wall: [.86, .88, .91], frame: [.34, .4, .49], tire: [.16, .2, .26], cab: [.58, .64, .72], edge: [.06, .09, .14], hi: [1, 1, 1], bad: [.82, .23, .23], dim: [.82, .85, .89], bg: null, ink: '#0f1b2d', halo: '#ffffff', font: 'system-ui, sans-serif' },
       w: 300, h: 200, dpr: 1, userMoved: false, dirty: false, raf: 0, anim: null, dead: false, fitDist: 3000, mvp: null, inv: null, tags: true
     };
 
@@ -360,6 +488,19 @@ var Viewer3D = (function () {
       gl.vertexAttribPointer(2, 3, gl.FLOAT, false, B, 24); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, B, 36);
       gl.vertexAttribPointer(4, 2, gl.FLOAT, false, B, 44); gl.vertexAttribPointer(5, 1, gl.FLOAT, false, B, 52);
     }
+    // Kapaklar ve çadır demirleri: karşı yandakiler dolu, bakana yakın yandakiler saydam (arkasındaki yük görünsün)
+    function kapaklar(mm, yakin) {
+      for (var i = 0; i < 2; i++) {
+        var v = S.cam.ortho ? mm.b.d[1] * 1e4 : mm.eye[1] - S.truck.W / 2, on = i ? v > S.truck.W / 2 + 20 : v < -S.truck.W / 2 - 20, n = nK[i];
+        if (!n[1] || on !== yakin) continue;
+        bind(bufK[i]); gl.uniform1f(U.uLine, 0.35);
+        if (yakin) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.uniform1f(U.uA, 0.22); }
+        if (n[0]) gl.drawArrays(gl.TRIANGLES, 0, n[0]);
+        if (yakin) gl.uniform1f(U.uA, 0.42);
+        if (n[1] > n[0]) gl.drawArrays(gl.TRIANGLES, n[0], n[1] - n[0]);
+        if (yakin) { gl.disable(gl.BLEND); gl.uniform1f(U.uA, 1); }
+      }
+    }
     function draw() {
       var mm = matrices(S.cam);
       S.mvp = mm.vp; S.inv = m4inv(mm.vp); S.mm = mm;
@@ -372,14 +513,17 @@ var Viewer3D = (function () {
       for (var i = 0; i < 6; i++) gl.enableVertexAttribArray(i);
       gl.uniformMatrix4fv(U.uMVP, false, mm.vp);
       gl.uniform3fv(U.uEdge, S.pal.edge); gl.uniform3fv(U.uHi, S.pal.hi); gl.uniform3fv(U.uBad, S.pal.bad); gl.uniform3fv(U.uDim, S.pal.dim);
-      gl.uniform1f(U.uPx, Math.max(1, S.dpr * 0.75));
+      gl.uniform1f(U.uPx, Math.max(1, S.dpr * 0.75)); gl.uniform1f(U.uA, 1);
       if (nT) { bind(bufT); gl.uniform1f(U.uLine, 0.22); gl.drawArrays(gl.TRIANGLES, 0, nT); }
+      kapaklar(mm, false);
       if (nB) {
         bind(bufB); gl.uniform1f(U.uLine, 0.8);
         if (nB > nTop) gl.drawArrays(gl.TRIANGLES, 0, nB - nTop);
         // öne çıkarılan mal ötekilerin arkasında kalsa da görünsün: derinlik silinip en son çizilir
         if (nTop) { gl.clear(gl.DEPTH_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, nB - nTop, nTop); }
       }
+      if (nS) { if (S.sabOn) gl.clear(gl.DEPTH_BUFFER_BIT); bind(bufS); gl.drawArrays(gl.TRIANGLES, 0, nS); }   // öne çıkarılan sabitleme parçası yükün arkasında kalsa da görünür
+      kapaklar(mm, true);
       if (opts.ov) overlay(opts.ov.getContext('2d'), mm);
       if (opts.onDraw) opts.onDraw();
     }
@@ -389,13 +533,13 @@ var Viewer3D = (function () {
       if (q[3] <= 1e-3) return null;
       return [(q[0] / q[3] + 1) / 2 * S.w, (1 - q[1] / q[3]) / 2 * S.h];
     }
-    function occluded(p, v, self) {
+    function occluded(p, v, self, rol) {   // rol: rolik yığınında noktanın üstünde durduğu rolik
       var o = [p[0] + v[0] * 0.4, p[1] + v[1] * 0.4, p[2] + v[2] * 0.4], far = [p[0] + v[0] * 2e4, p[1] + v[1] * 2e4, p[2] + v[2] * 2e4], w = [-v[0], -v[1], -v[2]];
       for (var i = 0; i < S.blocks.length; i++) {
         var q = S.blocks[i];
-        if (q === self || (self.top && !q.top)) continue;
+        if ((q === self && !q.rl) || (self.top && !q.top)) continue;
         // öne çıkarılan mal en son çizilir: arkada dursa da öbür malların üstünü örter
-        if (rayBox(q.top && !self.top ? far : o, q.top && !self.top ? w : v, q) !== null) return true;
+        if (rayBlok(q.top && !self.top ? far : o, q.top && !self.top ? w : v, q, q === self ? rol : -1, true) !== null) return true;
       }
       return false;
     }
@@ -417,7 +561,36 @@ var Viewer3D = (function () {
       var A = [sa[0] - s[0], sa[1] - s[1]], C = [sc[0] - s[0], sc[1] - s[1]];
       return { k: k, F: F, p: p, s: s, v: v, A: A, C: C, ha: d[F.a] / 2, hc: d[F.c] / 2, area: Math.abs(A[0] * C[1] - A[1] * C[0]) * 4 };
     }
+    // Rolik yığınında numara ve isim çizgisi, görünen bir roliğe gelir: görünenlerin ortasına en yakın olan. Döndürürken aranmaz, son bulunan kullanılır.
+    function rolYer(b, mm) {
+      var n = b.rl.length / 2, ad = Math.max(1, Math.floor(n / 14)), r = b.D / 2, hep = [], sx = 0, sy = 0, i, k, best = null, bd = Infinity;
+      if (S.moving && b.yer !== undefined) return b.yer && rolBoy(b, b.yer, mm);
+      for (i = 0; i < n; i += ad) {
+        var y = b.y + b.rl[2 * i], z = b.z + b.rl[2 * i + 1];
+        for (k = 0; k < 3; k++) {   // bakana dönük uç, sonra yan yüzün bakana en yakın çizgisi
+          var p = [b.x + b.dx * (k === 2 ? 0.8 : 0.4), y, z], v = toEye(mm, p), l = Math.sqrt(v[1] * v[1] + v[2] * v[2]), s;
+          if (k === 0) { if (Math.abs(v[0]) < 0.06) continue; p[0] = v[0] > 0 ? b.x + b.dx : b.x; } else { if (l < 0.06) continue; p[1] += r * v[1] / l; p[2] += r * v[2] / l; }
+          s = project(mm.vp, p);
+          if (!s || s[0] < 8 || s[1] < 8 || s[0] > S.w - 8 || s[1] > S.h - 8 || occluded(p, v, b, 2 * i)) continue;
+          hep.push({ p: p, s: s }); sx += s[0]; sy += s[1];
+          break;
+        }
+      }
+      hep.forEach(function (q) { var d = Math.pow(q.s[0] - sx / hep.length, 2) + Math.pow(q.s[1] - sy / hep.length, 2); if (d < bd) { bd = d; best = q; } });
+      var iki = null;   // isim çizgisinin ucu: numaranın durduğundan başka, görünen bir rolik
+      bd = Infinity;
+      if (best) hep.forEach(function (q) { var a = Math.pow(q.s[0] - best.s[0], 2) + Math.pow(q.s[1] - best.s[1], 2); if (a > 300 && a < bd) { bd = a; iki = q; } });
+      b.yer = best ? { p: best.p, iki: iki ? iki.p : best.p, pay: hep.length / Math.ceil(n / ad) } : null;
+      return b.yer && rolBoy(b, b.yer, mm);
+    }
+    function rolBoy(b, q, mm) {   // o noktanın ekrandaki yeri ve roliğin orada kaç piksel olduğu
+      var s = project(mm.vp, q.p), e = project(mm.vp, [q.p[0] + mm.b.u[0] * b.D, q.p[1] + mm.b.u[1] * b.D, q.p[2] + mm.b.u[2] * b.D]);
+      if (!s || !e) return null;
+      var d = Math.abs(e[1] - s[1]);
+      return { k: -1, p: q.p, x: s[0], y: s[1], thick: d * 1.45, len: d * 4, area: d * d * b.rl.length / 2 * q.pay };
+    }
     function anchor(b, mm) {
+      if (b.rl) return rolYer(b, mm);
       var cx = b.x + b.dx / 2, cy = b.y + b.dy / 2, cz = b.z + b.dz / 2, hx = b.dx / 2, hy = b.dy / 2, hz = b.dz / 2;
       var faces = [
         { p: [cx, cy, b.z + b.dz], n: [0, 0, 1], a: [hx, 0, 0], c: [0, hy, 0] },
@@ -547,7 +720,7 @@ var Viewer3D = (function () {
     // Malın görünen bir noktası; hiçbir yeri görünmüyorsa en büyük bloğunun ortası ve hid: true
     function seen(bs, mm) {
       var best = null, i, k, a, c;
-      for (i = 0; i < Math.min(4, bs.length); i++) for (k = 0; k < 5; k++) {
+      for (i = 0; i < Math.min(4, bs.length); i++) if (bs[i].rl) { a = rolYer(bs[i], mm); if (a && (!best || a.area > best.area)) { best = a; if (S.nums) a.p = bs[i].yer.iki; } } else for (k = 0; k < 5; k++) {
         var b = bs[i], f = faceAt(b, k, mm), n = 0, p = null, pd = 9;
         if (!f || (best && f.area <= best.area)) continue;
         for (a = -1; a <= 1; a++) for (c = -1; c <= 1; c++) {
@@ -558,7 +731,8 @@ var Viewer3D = (function () {
         if (n && (!best || f.area * n / 9 > best.area)) best = { p: p, area: f.area * n / 9 };
       }
       if (best) return { p: best.p, hid: false };
-      return { p: [bs[0].x + bs[0].dx / 2, bs[0].y + bs[0].dy / 2, bs[0].z + bs[0].dz / 2], hid: true };
+      b = bs[0];
+      return { p: b.rl ? [b.x + b.dx / 2, b.y + b.rl[0], b.z + b.rl[1]] : [b.x + b.dx / 2, b.y + b.dy / 2, b.z + b.dz / 2], hid: true };
     }
     // Dorsenin (ve dışarıdaki malların) ekrandaki üst ve alt sınırı, 8 piksellik sütunlarla
     function skyline(mm) {
@@ -634,23 +808,25 @@ var Viewer3D = (function () {
         S.hits.push({ x: px, y: py, w: c.w, h: c.h, key: c.key });
       }
     }
+    function hacim(b) { return b.rl ? b.rl.length * b.dx * b.D * b.D * 0.39 : b.dx * b.dy * b.dz; }
     // Hangi blok nerede etiketlenecek: pahalı kısım (görünürlük) burada
+    var ORTA = [[0.5, 0.5], [0.3, 0.5], [0.7, 0.5], [0.15, 0.5], [0.85, 0.5], [0.5, 0.15], [0.5, 0.85], [0.05, 0.5], [0.95, 0.5]];
     function layLabels(ctx, mm) {
       var st = [], nums = [], by = {}, order = [], has = {}, taken = [], big = S.w > 620, F = big ? 13 : 11.5, i, b;
       for (i = 0; i < S.blocks.length; i++) {
         b = S.blocks[i];
         if (b.id === S.hiId) { has[b.key] = 1; continue; }
-        var named = b.st !== 1 && b.lines && b.lines.length, c = named ? stick(ctx, b, mm) : null;
+        var named = b.st !== 1 && b.lines && b.lines.length, c = named && !b.rl ? stick(ctx, b, mm) : null;   // rolik yığınının düz yüzü yok: ismi çizgiyle dışarı alınır
         if (c && S.pbox) { var bx = boxOf(c.L, project(mm.vp, c.L.at)); if (hit([S.pbox], bx.x, bx.y, bx.w, bx.h)) c = null; }   // kırmızı yazının altında kalacak etiket çizgiyle dışarı alınır
         if (c) { st.push(c); has[b.key] = 1; taken.push(boxOf(c.L, project(mm.vp, c.L.at))); }
-        else if (S.nums && b.label != null) { var a = anchor(b, mm); if (a) nums.push({ b: b, k: a.k }); }
+        else if (S.nums && b.label != null) { var a = anchor(b, mm); if (a) nums.push({ b: b, k: a.k, p: a.p }); }
         if (named) { if (!by[b.key]) { by[b.key] = []; order.push(b.key); } by[b.key].push(b); }
       }
       var list = [];
       order.forEach(function (key) {
         if (has[key]) return;
-        var bs = by[key].sort(function (p, q) { return q.dx * q.dy * q.dz - p.dx * p.dy * p.dz; }), v = 0, max = big ? 190 : 128, t = [], w = 0;
-        bs.forEach(function (q) { v += q.dx * q.dy * q.dz; });
+        var bs = by[key].sort(function (p, q) { return hacim(q) - hacim(p); }), v = 0, max = big ? 190 : 128, t = [], w = 0;
+        bs.forEach(function (q) { v += hacim(q); });
         bs[0].lines.slice(0, 2).forEach(function (s, j) {
           var q = clip(ctx, s, j ? 500 : 700, max / F / (j ? 0.9 : 1)) || s.slice(0, 6);
           t.push(q); w = Math.max(w, tw(ctx, q, j ? 500 : 700) * F * (j ? 0.9 : 1));
@@ -659,7 +835,23 @@ var Viewer3D = (function () {
       });
       list.sort(function (p, q) { return q.v - p.v; });
       list = list.slice(0, big ? 16 : 7);
-      list.forEach(function (c) { var s = seen(c.bs, mm); c.p = s.p; c.hid = s.hid; });
+      list.forEach(function (c) {
+        var s = seen(c.bs, mm), h = c.bs[0]; c.p = s.p; c.hid = s.hid;
+        if (s.hid && !h.rl) ORTA.some(function (q) {   // örtülü malın çizgisi başka malın etiketinin üstüne inmesin
+          var p = [h.x + h.dx * q[0], h.y + h.dy * q[1], h.z + h.dz / 2], v = project(mm.vp, p);
+          if (!v || hit(taken, v[0] - 5, v[1] - 5, 10, 10)) return false;
+          c.p = p; return true;
+        });
+        var u = !s.hid && project(mm.vp, s.p);   // çizginin ucundaki noktanın altında kalacak numara yazılmaz
+        if (u) nums = nums.filter(function (q) { var v = q.p && project(mm.vp, q.p); return !v || Math.abs(v[0] - u[0]) > 13 || Math.abs(v[1] - u[1]) > 13; });
+      });
+      var yer = [];   // rolik numaraları birbirine binmesin: önce yazılan kalır
+      nums = nums.filter(function (q) {
+        var v = q.b.rl && q.p && project(mm.vp, q.p);
+        if (!v) return true;
+        for (var j = 0; j < yer.length; j++) if (Math.abs(yer[j][0] - v[0]) < 17 && Math.abs(yer[j][1] - v[1]) < 14) return false;
+        yer.push(v); return true;
+      });
       return { st: st, nums: nums, calls: placeCalls(ctx, mm, list, taken) };
     }
     // Döndürürken görünürlük her karede baştan hesaplanmaz: aradaki karelerde aynı etiketler yeni bakışa göre çizilir, durunca hesap yenilenir.
@@ -679,7 +871,8 @@ var Viewer3D = (function () {
         for (i = 0; i < S.lab.st.length; i++) { c = S.lab.st[i]; drawStick(ctx, c.L, project(mm.vp, c.L.at)); }
       }
       for (i = 0; i < S.lab.nums.length; i++) {
-        var q = S.lab.nums[i], g = faceAt(q.b, q.k, mm);
+        var q = S.lab.nums[i], g = q.k < 0 ? null : faceAt(q.b, q.k, mm);
+        if (q.k < 0) { g = rolBoy(q.b, { p: q.p, pay: 1 }, mm); if (g) number(ctx, q.b.label, g); continue; }
         if (g) { var la = Math.sqrt(g.A[0] * g.A[0] + g.A[1] * g.A[1]) * 2, lb = Math.sqrt(g.C[0] * g.C[0] + g.C[1] * g.C[1]) * 2; number(ctx, q.b.label, { x: g.s[0], y: g.s[1], thick: g.area / Math.max(1, la, lb), len: Math.max(la, lb) }); }
       }
       drawCalls(ctx, mm, S.lab.calls);
@@ -703,15 +896,50 @@ var Viewer3D = (function () {
       for (i = 0; i < S.blocks.length; i++) if (S.blocks[i].id === S.hiId) hi = S.blocks[i];
       S.pbox = S.tags ? pileBox(ctx, mm) : null; S.tbox = [];
       if (S.tags) tags(ctx, mm);
-      if (S.names) labels(ctx, mm);
+      if (S.sabOn) { uzakliklar(ctx, mm); S.lab = { st: [], nums: [], calls: [] }; }
+      else if (S.names) labels(ctx, mm);
       else if (S.nums) for (i = 0; i < S.blocks.length; i++) {
         b = S.blocks[i];
         if (b === hi || b.label === undefined || b.label === null) continue;
+        if (b.rl && S.moving) { clearTimeout(S.labTm); S.labTm = setTimeout(function () { S.moving = false; invalidate(); }, 120); }
         a = anchor(b, mm);
         if (a) number(ctx, b.label, a);
       }
       if (S.pbox) pileTag(ctx, S.pbox);
       if (hi) chosen(ctx, hi, anchor(hi, mm), mm);
+    }
+    // Öne çıkarılan sabitleme parçalarının kabinden uzaklığı (cm). Üst üste gelen yazı çizilmez.
+    var YER = [[0, 1], [0, 2], [1, 1], [-1, 1], [1, 2], [-1, 2], [0, 3], [1.4, 0], [-1.4, 0], [0, -1], [1, -1], [-1, -1], [0, -2], [0, 4], [1, 3], [-1, 3]];   // yazının denenecek yerleri: enine ve yukarı kaç boy
+    function uzakliklar(ctx, mm) {
+      var F = S.w > 620 ? 15 : 13.5, dolu = (opts.avoid ? opts.avoid() : []).concat(S.tbox || []), yazildi = {}, L = [], i, j;
+      ctx.font = '700 ' + F + 'px ' + S.pal.font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      function yakin(e) { return e.p[0] * mm.b.d[0] + e.p[1] * mm.b.d[1] + e.p[2] * mm.b.d[2]; }   // karşılıklı iki direkten bakana yakın olana yazılır
+      S.sabit.etiket.slice().sort(function (a, b) { return yakin(b) - yakin(a); }).forEach(function (e) {
+        var s = project(mm.vp, e.p), w = tw(ctx, e.t, 700) * F + 9, h = F + 5, x, y, k;
+        if (!s || yazildi[e.t] || s[0] < 0 || s[0] > S.w || s[1] < 0 || s[1] > S.h) return;
+        for (k = 0; k < YER.length; k++) {   // üstü doluysa yanına, altına; hiçbiri boş değilse yine tam üstüne yazılır
+          x = Math.min(Math.max(3, s[0] - w / 2 + YER[k][0] * (w * 0.8)), S.w - w - 3);
+          y = Math.min(Math.max(3, s[1] - h / 2 - YER[k][1] * (h + 4) - (YER[k][1] > 0 ? 3 : -3)), S.h - h - 3);
+          if (!hit(dolu, x, y, w, h)) break;
+        }
+        if (k === YER.length) { x = Math.min(Math.max(3, s[0] - w / 2), S.w - w - 3); y = Math.min(Math.max(3, s[1] - h - 8), S.h - h - 3); }
+        yazildi[e.t] = 1; dolu.push({ x: x, y: y, w: w, h: h }); L.push({ e: e, s: s, x: x, y: y, w: w, h: h });
+      });
+      function yon(a, b, c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0; }
+      for (i = 0; i < L.length; i++) for (j = i + 1; j < L.length; j++) {   // çizgileri kesişen iki yazı yer değiştirir: hangi sayının hangi parçaya ait olduğu karışmasın
+        var a = L[i], b = L[j], A = [a.x + a.w / 2, a.y + a.h / 2], B = [b.x + b.w / 2, b.y + b.h / 2];
+        if (yon(a.s, A, b.s) === yon(a.s, A, B) || yon(b.s, B, a.s) === yon(b.s, B, A)) continue;
+        a.x = Math.min(Math.max(3, B[0] - a.w / 2), S.w - a.w - 3); a.y = B[1] - a.h / 2;
+        b.x = Math.min(Math.max(3, A[0] - b.w / 2), S.w - b.w - 3); b.y = A[1] - b.h / 2;
+      }
+      L.forEach(function (o) {
+        var e = o.e, s = o.s, x = o.x, y = o.y, w = o.w, h = o.h;
+        ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(Math.min(Math.max(x + 4, s[0]), x + w - 4), y + h / 2); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.stroke(); ctx.lineWidth = 1.4; ctx.strokeStyle = INK; ctx.stroke();
+        ctx.font = '700 ' + F + 'px ' + S.pal.font;
+        ctx.fillStyle = INK; rr(ctx, x, y, w, h, 3); ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = '#fff'; ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.fillText(e.t, x + w / 2, y + h / 2 + 1);
+      });
+      S.uzak = Object.keys(yazildi);
     }
     // Seçili blok: adım numarası (isimler açıksa adıyla), düz ve büyük
     function chosen(ctx, b, a, mm) {
@@ -783,7 +1011,7 @@ var Viewer3D = (function () {
     function pick(px, py) {
       var r = ray(px, py), best = null, bt = Infinity, up = false;
       for (var i = 0; i < S.blocks.length; i++) {
-        var b = S.blocks[i], t = rayBox(r.o, r.d, b);
+        var b = S.blocks[i], t = rayBlok(r.o, r.d, b, -1, false);
         if (t === null || (up && !b.top)) continue;
         if (t < bt || (b.top && !up)) { bt = t; best = b.id; up = !!b.top; }
       }
@@ -909,12 +1137,16 @@ var Viewer3D = (function () {
       return p;
     }
 
+    function yukle(buf, a) { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return a.length / STRIDE; }
+    function dorse() {
+      nT = yukle(bufT, truckGeo(S.truck, S.pal, S.cati));
+      for (var i = 0; i < 2; i++) { var k = S.cati ? kapakGeo(S.truck, S.cati, i, S.pal) : { a: new Float32Array(0), n: 0 }; nK[i] = [k.n, yukle(bufK[i], k.a)]; }
+    }
     var api = {
       setTruck: function (T) {
         var ch = T.L !== S.truck.L || T.W !== S.truck.W || T.H !== S.truck.H;
         S.truck = { L: T.L, W: T.W, H: T.H, kp: T.kp, ax: T.ax };
-        var a = truckGeo(S.truck, S.pal);
-        gl.bindBuffer(gl.ARRAY_BUFFER, bufT); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); nT = a.length / STRIDE;
+        dorse();
         if (ch) { var f = fit(preset(S.view)); S.fitDist = f.dist; S.cam = f; S.userMoved = false; S.anim = null; }
         invalidate();
       },
@@ -926,13 +1158,27 @@ var Viewer3D = (function () {
         if (was !== now) { var f = fit(preset(S.view)); S.fitDist = f.dist; if (!S.userMoved) setView(S.view, true); }
         invalidate();
       },
-      setPalette: function (p) { for (var k in p) S.pal[k] = p[k]; S.lab = null; api.setTruck(S.truck); },
+      setPalette: function (p) { for (var k in p) S.pal[k] = p[k]; S.lab = null; api.setTruck(S.truck); api.setSabit(S.sabit); },
+      // Sabitleme parçaları ve tenteli dorsenin kapakları; null: hiçbiri çizilmez. d: { cati: { kapak, baba, cadir, y } | null, parca: [{ tur, x, y, z, dx, dy, dz, hat, on }], etiket: [{ p, t }] }
+      setSabit: function (d) {
+        var k = d && d.cati ? JSON.stringify(d.cati) : '';
+        S.sabit = d || null; S.sabOn = !!d && d.parca.some(function (p) { return p.on; });
+        if (k !== S.catiK) { S.catiK = k; S.cati = k ? d.cati : null; dorse(); }
+        nS = yukle(bufS, sabitGeo(d ? d.parca : [], S.pal));
+        S.lab = null; invalidate();
+      },
       setLabels: function (o) { S.nums = !!o.nums; S.names = !!o.names; S.lab = null; S.callAt = {}; invalidate(); },
       fontsReady: function () { TW = {}; TWn = 0; S.lab = null; invalidate(); },
       // Ekranda yazan mal etiketleri (denetim için): yüzde duranlar ve kutudan çizgiyle çıkanlar
       labelled: function () { return !S.names ? { on: [], calls: [] } : S.lab ? { on: S.lab.st.map(function (c) { return { id: c.b.id, key: c.b.key, t: c.L.t }; }), calls: S.lab.calls.map(function (c) { return { key: c.key, t: c.t, hid: c.hid }; }) } : null; },
       // Ekran kartına gönderilenin dökümü (denetim için): çizilen her blok ve köşe sayısı (kutu blokta 36, yuvarlak malda parça başına 12 × kenar)
-      drawn: function () { return { verts: nB, blocks: S.blocks.map(function (b) { return { id: b.id, key: b.key, n: b.nx * b.ny * b.nz, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: b.col, label: b.label, out: b.out || 0, rnd: b.rnd == null ? null : b.rnd, verts: b.verts }; }) }; },
+      drawn: function () { return { verts: nB, blocks: S.blocks.map(function (b) { return { id: b.id, key: b.key, n: b.nx * b.ny * b.nz, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, col: b.col, label: b.label, out: b.out || 0, rnd: b.rnd == null ? null : b.rnd, rl: b.rl || null, D: b.D || 0, tur: b.tur || '', verts: b.verts }; }) }; },
+      // Çizilen sabitleme parçaları (denetim için): her tür kaç tane, üstünde yazan uzaklıklar
+      sabitler: function () {
+        var n = {}, d = S.sabit;
+        (d ? d.parca : []).forEach(function (p) { n[p.tur] = (n[p.tur] || 0) + 1; });
+        return { n: n, on: S.sabOn, cati: !!S.cati, verts: nS, kapak: nK[0][1] + nK[1][1], uzak: S.sabOn ? S.uzak || [] : [] };
+      },
       setTags: function (on) { S.tags = !!on; invalidate(); },
       setView: setView,
       view: function () { return S.view; },
@@ -950,14 +1196,14 @@ var Viewer3D = (function () {
     return api;
   }
 
-  // Rapor için tek kare: beyaz zeminde 3B görüntü + adım numaraları (names: mal adları da yazılsın). Dönen: canvas ya da null.
-  function snapshot(truck, blocks, pal, w, h, dpr, tagT, names) {
+  // Rapor için tek kare: beyaz zeminde 3B görüntü + adım numaraları (names: mal adları da yazılsın, sabit: sabitleme parçaları). Dönen: canvas ya da null.
+  function snapshot(truck, blocks, pal, w, h, dpr, tagT, names, sabit) {
     var gc = document.createElement('canvas'), oc = document.createElement('canvas');
     var v = create({ gl: gc, ov: oc, size: { w: w, h: h, dpr: dpr || 2 }, keep: true, margins: { t: 26, b: 10, l: 10, r: 10 }, tagT: tagT });
     if (!v) return null;
     var out = document.createElement('canvas');
     try {
-      v.setPalette(pal); v.setTruck(truck); v.setLabels({ nums: true, names: !!names }); v.setBlocks(blocks, null); v.setView('3d', false); v.render();
+      v.setPalette(pal); v.setTruck(truck); v.setLabels({ nums: true, names: !!names }); v.setSabit(sabit || null); v.setBlocks(blocks, null); v.setView('3d', false); v.render();
       out.width = gc.width; out.height = gc.height;
       var c = out.getContext('2d');
       c.fillStyle = '#fff'; c.fillRect(0, 0, out.width, out.height);

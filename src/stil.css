@@ -6,6 +6,7 @@
   --good:#17803d; --good-bg:#e3f4e9; --warn:#9a5200; --warn-bg:#fff0d4; --bad:#c81e1e; --bad-ink:#a11414; --bad-bg:#fde7e7;
   --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300; --s7:#6250d6; --s8:#e34948;
   --s1-i:#ffffff; --s2-i:#000000; --s3-i:#000000; --s4-i:#000000; --s5-i:#000000; --s6-i:#ffffff; --s7-i:#ffffff; --s8-i:#000000;
+  --direk:#ffc400; --girgir:#ffffff; --stanga:#e2211c; --takoz:#1f8a4c; --altlik:#a87a48; --kapak:#f4f5f6; --cadir:#8b8f94;   /* sabitleme parçaları: 3B, Sabitleme bölümü ve rapor aynı rengi kullanır */
   --f-disp:"Barlow Condensed","Arial Narrow","Roboto Condensed",system-ui,sans-serif;
   --f-body:"Barlow",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --r:6px; --bar-h:56px; --tab-h:60px;
@@ -17,6 +18,7 @@
     --good:#54c97c; --good-bg:#10301c; --warn:#f2ad46; --warn-bg:#35250a; --bad:#d63333; --bad-ink:#ff9d95; --bad-bg:#401615;
     --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9085e9; --s8:#e66767;
     --s1-i:#000000; --s2-i:#000000; --s3-i:#000000; --s4-i:#000000; --s5-i:#000000; --s6-i:#ffffff; --s7-i:#000000; --s8-i:#000000;
+    --stanga:#f0342e; --takoz:#2fa35f; --kapak:#9a9da1; --cadir:#7b7f84;
     color-scheme:dark;
   }
 }
@@ -26,6 +28,7 @@
   --good:#54c97c; --good-bg:#10301c; --warn:#f2ad46; --warn-bg:#35250a; --bad:#d63333; --bad-ink:#ff9d95; --bad-bg:#401615;
   --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300; --s7:#9085e9; --s8:#e66767;
   --s1-i:#000000; --s2-i:#000000; --s3-i:#000000; --s4-i:#000000; --s5-i:#000000; --s6-i:#ffffff; --s7-i:#000000; --s8-i:#000000;
+  --stanga:#f0342e; --takoz:#2fa35f; --kapak:#9a9da1; --cadir:#7b7f84;
   color-scheme:dark;
 }
 
@@ -101,7 +104,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:4px;bac
 
 /* ---------- bölümler ---------- */
 .panel{min-width:0;padding-bottom:calc(var(--tab-h) + env(safe-area-inset-bottom,0px) + 20px)}
-.tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--panel);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--panel);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
 .tabs button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:var(--tab-h);font-size:13px;line-height:1;font-weight:500;color:var(--ink-2)}
 .tabs button .ic{width:23px;height:23px}
 .tabs button[aria-current]{color:var(--ink);font-weight:700}
@@ -122,16 +125,18 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:4px;bac
   .viewer{flex:1;height:auto;min-height:0}
   .panel{padding-bottom:28px}
   .tabs{position:sticky;top:calc(var(--bar-h) + 1px);bottom:auto;border-top:0;border-bottom:1px solid var(--line);padding-bottom:0}
-  .tabs button{flex-direction:row;gap:7px;height:48px;font-size:15px}
+  .tabs button{height:54px}
   .tabs button .ic{width:20px;height:20px}
   .tabs button[aria-current]::before{top:auto;bottom:-1px}
-  .tabs .dot{position:static}
 }
 @media (min-width:1040px){
   .grid{grid-template-columns:minmax(0,1fr) 484px}
   .bar{padding-left:20px;padding-right:12px}
   .bar-acts button{flex-direction:row;gap:7px;padding:0 13px;height:44px;font-size:15px}
   .planname{flex:0 1 auto;margin-right:auto}
+  .tabs button{flex-direction:row;gap:5px;height:48px;font-size:14px}
+  .tabs button .ic{width:18px;height:18px}
+  .tabs .dot{position:static}
   .sheet{padding:18px 20px 0;gap:22px}
   .app .line:not(.keep),.app .stepper{display:flex}
   .line{padding-left:20px;order:-1;border-bottom:1px solid var(--line)}
@@ -241,6 +246,25 @@ a.btn{text-decoration:none}
 .tools .btn{padding:0 10px;font-size:15px}
 .cutg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .cutg .cnt{width:100%}.cutg .cnt button{flex:1;width:auto;min-width:0}.cutg .cnt b{min-width:26px}
+
+/* ---------- sabitleme ---------- */
+.sbc{display:inline-block;width:14px;height:14px;border-radius:2px;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.35)}
+.sbc.direk{background:var(--direk)}.sbc.girgir{background:var(--girgir);box-shadow:inset 0 0 0 1.5px rgba(0,0,0,.75)}.sbc.stanga{background:var(--stanga)}.sbc.takoz{background:var(--takoz)}.sbc.altlik{background:var(--altlik)}
+.sbt{display:flex;border-top:2px solid var(--ink);border-bottom:1px solid var(--line-2)}
+.sbt>div{flex:1 1 0;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 6px;align-items:center;padding:10px 0}
+.sbt b{font:700 27px/1 var(--f-disp);font-variant-numeric:tabular-nums}
+.sbt span{grid-column:1 / -1;font-size:14px;color:var(--ink-2)}
+.sb-h{flex:1 1 200px}
+.sbg-h{display:flex;align-items:center;gap:9px;min-height:44px;border-bottom:2px solid var(--ink)}
+.sbg-h h3{font:700 19px/1.15 var(--f-disp)}
+.sbg-h small{margin-left:auto;max-width:42%;font-size:14px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sbr{display:grid;grid-template-columns:14px auto minmax(0,1fr);gap:9px;align-items:center;width:100%;min-height:56px;padding:9px 0;text-align:left;border-bottom:1px solid var(--line-2)}
+.sbr .n{min-width:24px;font:700 25px/1 var(--f-disp);font-variant-numeric:tabular-nums}
+.sbr .t1{display:block;font-weight:600;line-height:1.25}
+.sbr .t2{display:block;font-size:14.5px;line-height:1.35;color:var(--ink-2);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.sbr[aria-pressed="true"]{background:var(--fill);box-shadow:-14px 0 0 var(--fill),14px 0 0 var(--fill)}
+.sb-ne dt{display:flex;align-items:center;gap:7px;color:var(--ink);font-weight:600;align-self:start}
+.note.w{background:var(--warn-bg);color:var(--warn)}
 
 /* ---------- özet ---------- */
 .kpi{padding:11px 0;border-bottom:1px solid var(--line-2)}
@@ -376,7 +400,9 @@ textarea.in{height:auto;padding:10px 12px;line-height:1.4;resize:vertical;font-s
 .foto-g figcaption span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .seg.two button{flex-direction:column;display:flex;align-items:center;justify-content:center;height:56px;gap:2px;line-height:1.15}
 .seg.two button small{font-size:13px;font-weight:400;opacity:.85}
+.seg.kinds{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 .seg.kinds button{min-height:44px;font-size:15px}
+.seg.kinds button:last-child{grid-column:span 2}
 .scan-p{width:100%;max-height:38vh;object-fit:contain;background:var(--fill)}
 
 /* Yazdır: yalnızca #prn içindeki sayfa görselleri (rapor ya da etiket), her biri tam A4 sayfa.

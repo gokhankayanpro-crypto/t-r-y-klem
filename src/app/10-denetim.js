@@ -6,17 +6,32 @@ var LASH = { cf: 0.8, cb: 0.5, cs: 0.5, fs: 1.1, sinA: Math.sin(75 * Math.PI / 1
 function ov1(a0, a1, b0, b1) { return Math.min(a1, b1) - Math.max(a0, b0); }
 function lashPlan() {
   var t = ST.model.truck, T = truckIn(ST.model), bl = ST.plan.blocks;
-  var out = { on: t.lashOn !== false, by: {}, total: 0, tip: [], stf: Math.max(50, num(t.stf) || 400), mu: Math.min(0.9, Math.max(0.05, num(t.mu) || 0.3)) };
+  var out = { on: t.lashOn !== false, by: {}, total: 0, kutu: 0, tip: [], stf: Math.max(50, num(t.stf) || 400), mu: Math.min(0.9, Math.max(0.05, num(t.mu) || 0.3)) };
   if (!out.on || !bl.length || ST.plan.busy) return out;
   var mass = {}, load = {}, rigid = !T.side;
   bl.forEach(function (b) { var it = itemOf(b.item); mass[b.id] = b.n * Math.max(0, num(it && it.kg)); });
   // üstteki yük alttaki bloklara temas alanına göre paylaştırılır (yukarıdan aşağıya)
   var under = {};
+  // rolik yığını: her roliğin ağırlığı altındaki kutuya biner (yığının içinden aşağı iner), altında kutu yoksa zemine
+  bl.forEach(function (q) {
+    if (!q.rl || !(mass[q.id] > 0)) return;
+    var w = mass[q.id] / q.n;
+    E.rolikleri([q]).forEach(function (r) {
+      var sup = [], ust = 0, tot = 0;
+      bl.forEach(function (s) {
+        var a = s.rl || s.z + s.dz > r.z ? 0 : Math.max(0, ov1(r.x0, r.x1, s.x, s.x + s.dx)) * Math.max(0, ov1(r.y - r.r, r.y + r.r, s.y, s.y + s.dy));
+        if (a > 1) { sup.push([s, a]); ust = Math.max(ust, s.z + s.dz); }
+      });
+      sup = sup.filter(function (p) { return p[0].z + p[0].dz > ust - 0.5; });
+      sup.forEach(function (p) { tot += p[1]; });
+      sup.forEach(function (p) { load[p[0].id] = (load[p[0].id] || 0) + w * p[1] / Math.max(tot, (r.x1 - r.x0) * 2 * r.r); });
+    });
+  });
   bl.slice().sort(function (a, b) { return b.z - a.z; }).forEach(function (q) {
-    if (q.z < 0.5) return;
+    if (q.z < 0.5 || q.rl) return;
     var w = mass[q.id] + (load[q.id] || 0), sup = [], tot = 0, best = null;
     bl.forEach(function (s) {
-      if (s === q || Math.abs(s.z + s.dz - q.z) > 0.5) return;
+      if (s === q || s.rl || Math.abs(s.z + s.dz - q.z) > 0.5) return;
       var a = Math.max(0, ov1(q.x, q.x + q.dx, s.x, s.x + s.dx)) * Math.max(0, ov1(q.y, q.y + q.dy, s.y, s.y + s.dy));
       if (a > 1) { sup.push([s, a]); tot += a; if (!best || a > best[1]) best = [s, a]; }
     });
@@ -54,8 +69,9 @@ function lashPlan() {
   });
   function need(m, c) { return c > out.mu ? Math.ceil(m * LASH.g * (c - out.mu) * LASH.fs / (2 * out.mu * LASH.sinA * out.stf * 10) - 1e-9) : 0; }
   floor.forEach(function (b) {
+    if (b.rl) return;   // dökme rolik gırgırla ve direkle tutulur (Sabitleme bölümü), kayış hesabına girmez
     var m = mass[b.id] + (load[b.id] || 0), dirs = [], n = 0, top = b.z + b.dz;
-    bl.forEach(function (q) { if (q.z >= b.z && ov1(b.x, b.x + b.dx, q.x, q.x + q.dx) > 1 && ov1(b.y, b.y + b.dy, q.y, q.y + q.dy) > 1) top = Math.max(top, q.z + q.dz); });
+    bl.forEach(function (q) { if (!q.rl && q.z >= b.z && ov1(b.x, b.x + b.dx, q.x, q.x + q.dx) > 1 && ov1(b.y, b.y + b.dy, q.y, q.y + q.dy) > 1) top = Math.max(top, q.z + q.dz); });
     var fb = F[b.id], bb = touch(b, 'b') >= 0.6, sb = Lf[b.id] && Rt[b.id];
     if (!fb && need(m, LASH.cf) > 0) { dirs.push('f'); n = Math.max(n, need(m, LASH.cf)); }
     if (!bb && need(m, LASH.cb) > 0) { dirs.push('b'); n = Math.max(n, need(m, LASH.cb)); }
@@ -64,17 +80,18 @@ function lashPlan() {
     var tip = (!sb && b.dy / top < LASH.cs) || (!fb && b.dx / top < LASH.cf) || (!bb && b.dx / top < LASH.cb);
     if (tip) out.tip.push(b.id);
     out.by[b.id] = { n: n, dirs: dirs, m: m, tip: tip, open: !fb || !bb || !sb };
-    out.total += n;
+    out.total += n; out.kutu++;
   });
-  bl.forEach(function (b) { if (b.z >= 0.5) { var base = b, k = 0; while (base && base.z >= 0.5 && k++ < 50) base = under[base.id]; out.by[b.id] = { up: base ? base.id : null }; } });
+  bl.forEach(function (b) { if (b.z >= 0.5 && !b.rl) { var base = b, k = 0; while (base && base.z >= 0.5 && k++ < 50) base = under[base.id]; out.by[b.id] = { up: base ? base.id : null }; } });
   return out;
 }
 // Yükleme metresi (ldm): zeminde kaplanan alan ÷ 2,4 m. Üste dizilen yük zemin kaplamaz; onun ücreti hacim ya da ağırlıktan çıkar.
 function ldmOf() {
   var st = {}, it = {}, tot = 0;
   ST.plan.blocks.forEach(function (b) {
-    if (b.z > 0.5) return;
-    var v = b.dx * b.dy / 1e4 / 2.4, i = itemOf(b.item);
+    if (b.z > 0.5 && !b.rl) return;
+    var alan = b.rl ? E.rolikleri([b]).reduce(function (t, q) { return t + (q.z - q.r < 0.5 ? 2 * q.r * (q.x1 - q.x0) : 0); }, 0) : b.dx * b.dy;   // yığında yalnızca zemine değen rolikler
+    var v = alan / 1e4 / 2.4, i = itemOf(b.item);
     tot += v;
     if (i) { st[i.stop] = (st[i.stop] || 0) + v; it[i.id] = (it[i.id] || 0) + v; }
   });
@@ -146,16 +163,18 @@ function buildAlerts(L) {
   if (an.viol.length) add('warn', A.viol(an.viol.length, an.viol.slice(0, 4).map(function (v) { var a = blockById(v.a), b = blockById(v.b); return A.violRow(a ? a.step : '?', b ? b.step : '?'); }), !!tr.side));
   if (an.crush && an.crush.length) add('bad', A.crush(an.crush.length, an.crush.slice(0, 4).map(function (c) { var b = blockById(c.id); return A.crushRow(b ? b.step : '?', c.kg, c.max); })));
   if (an.unsup.length) add('warn', A.unsup(an.unsup.length, an.unsup.slice(0, 6).map(function (u) { var b = blockById(u.id); return b ? b.step : '?'; })));
-  var after = [];
+  var after = [], say = sabitSay(), sb = say.length ? sabitleme() : null;
   an.gaps.forEach(function (g) {
     if (g.gap < 20) return;
-    if (g.order === 0) add('warn', A.gap0(g.gap));
+    if (g.order === 0) add('warn', A.gap0(g.gap, sb && sb.stanga.some(function (s) { return s.yon > 0 && s.x > T.L - g.gap - 30; })));
     else after.push(A.gapRow(g.order, stopLabel(ST.model.stops[g.order - 1], L), g.gap));
   });
   if (after.length) add('info', A.gaps(after));
+  if (sb && sb.eksik) add('warn', A.direkAz()).acts = [['goSabit', 'Direklerin yerini göster']];
+  if (say.length) add('info', A.sabit(say.map(function (q) { return A.sabitAd(q[0], q[1]); }))).acts = [['goSabit', 'Yerlerini göster']];
   var lp = lashPlan();
   if (lp.tip.length) add('warn', A.tip(lp.tip.length, lp.tip.slice(0, 6).map(function (id) { var b = blockById(id); return b ? b.step : '?'; })));
-  if (lp.on && p.blocks.length && !p.busy) add('info', lp.total ? A.lash(lp.total, f.n0(lp.stf), f.n2(lp.mu)) : A.lash0());
+  if (lp.on && lp.kutu && !p.busy) add('info', lp.total ? A.lash(lp.total, f.n0(lp.stf), f.n2(lp.mu), !!sb && sb.girgir.length > 0) : A.lash0());
   var round = p.blocks.filter(function (b) { var it = itemOf(b.item); return it && it.shape === 'silindir'; }).map(function (b) { return b.step; });
   if (round.length) add('info', A.round(round.slice(0, 8), round.length > 8));
   // Özel yüke 40 cm'den yakın duran başka mallar düşüp zarar vermesin

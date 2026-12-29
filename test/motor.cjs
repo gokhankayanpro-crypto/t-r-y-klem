@@ -12,11 +12,15 @@ const RS = { yük: 0, rolik: 0, yan: 0, direk: 0, gırgır: 0, ştanga: 0, takoz
 const yerler = (l) => JSON.stringify(l.map((b) => [b.id, b.item, b.x, b.y, b.z, b.dx, b.dy, b.dz, b.n, b.step, b.rl]).sort((a, b) => a[9] - b[9]));
 function rolikSina(seed) {
   const m = D.rolikModel(seed), t1 = Date.now(), p = E.plan(m, PB), r = D.rng(seed * 6007 + 3), ri = (a, b) => a + Math.floor(r() * (b - a + 1)); n++; RS.yük++; RS.enUzun = Math.max(RS.enUzun, Date.now() - t1);
-  let e = D.check(m, p.blocks, p.unplaced); if (e.length) return fail(seed, 'rolik plan', e);
+  let e = D.check(m, p.blocks, p.unplaced).concat(D.demirDenet(m, p.blocks)); if (e.length) return fail(seed, 'rolik plan', e);
   const an = E.analyze(m, p.blocks, p.unplaced); if (an.unsup.length || an.viol.length || an.crush.length) return fail(seed, 'rolik denetim', ['altı boş ' + an.unsup.length + ' sıra ' + an.viol.length + ' ezik ' + an.crush.length]);
   const S = E.sabitle(m, p.blocks), h = D.sabitDenet(m, p.blocks, S); if (h.length) return fail(seed, 'sabitleme', h);
   RS.yan += h.yan; RS.direk += S.direk.length; RS.gırgır += S.girgir.length; RS.ştanga += S.stanga.length; RS.takoz += S.takoz.length; p.blocks.forEach((b) => { if (b.rl) RS.rolik += b.n; });
   if (yerler(E.yigin(m, p.blocks, {}, 0).blocks) !== yerler(p.blocks)) return fail(seed, 'rolik yeniden yığma', ['aynı kutular başka yığın verdi']);
+  // "yüklendi" işareti sırayla konmasa da adım sırası tutarlı kalır: hiçbir malın altı ondan sonra yazılmaz
+  { const q = p.blocks.map((b) => ({ ...b })), r3 = D.rng(seed * 31 + 7), d3 = {}; q.forEach((b) => { if (r3() < 0.25) d3[b.id] = 1; }); E.stepSort(q, d3); n++; e = D.check(m, q, p.unplaced, { order: false }).filter((x) => /adım/.test(x)); if (e.length) return fail(seed, 'sırasız işaret', e); }
+  // sırayla yüklenirken kalan adımların sırası değişmez (yarıda yenilenen sayfada, bağlantıyla geçilen telefonda)
+  { const s0 = p.blocks.slice().sort((a, b) => a.step - b.step), ids = (l) => l.map((b) => b.id).join(), r4 = D.rng(seed * 17 + 3); for (let k = 0; k < 3; k++) { const nn = Math.ceil(r4() * s0.length), q = s0.map((b) => ({ ...b })), d4 = {}; q.slice(0, nn).forEach((b) => { d4[b.id] = 1; if (k > 1) b.step = 0; }); E.stepSort(q, d4); n++; if (ids(q) !== ids(s0)) return fail(seed, 'sıralı işaret', [nn + ' adım yüklüyken sıra değişti']); } }
   // ---- bir bölümü yüklendi, kutular elle oynatıldı; her hamleden sonra yığın yeniden hesaplanır (uygulamadaki gibi) ----
   let bl = p.blocks, done = {}, ust = 0, order = true, turned = false; bl.forEach((b) => ust = Math.max(ust, +b.id.slice(1)));
   const nd = r() < 0.5 ? ri(0, bl.length) : 0; bl.slice().sort((a, b) => a.step - b.step).slice(0, nd).forEach((b) => done[b.id] = 1);
@@ -93,6 +97,9 @@ function ornekler() {
   boz('demirli', 'takoz demirin içinde', /takoz kutu içinde/, (q) => { q.S.takoz.filter((t) => t.tur === 'takoz')[0].y -= 30; });
   boz('demirli', 'ştanga malın içinde', /ştanga (kutu|rolik) içinde/, (q) => { q.S.stanga[0].x -= 20; });
   boz('demirli', 'ştanga boşta', /ştanga mala değmiyor/, (q) => { q.S.stanga.forEach((s) => { s.x += 9; }); });
+  boz('cuvalli', 'ştanga erken takılıyor', /ştanga sırası yanlış/, (q) => { q.S.stanga.find((s) => s.once).once = 1; });
+  boz('cuvalli', 'ştanga geç takılıyor', /mal konduktan sonraya kalmış/, (q) => { delete q.S.stanga.find((s) => s.once).once; });
+  { n++; const d = P.demirli, bl = kl(d.p.blocks).filter((b) => b.item !== 'demir'); bl.push(Object.assign(kl(d.p.blocks.find((b) => b.item === 'demir')), { ny: 1, nz: 10, dy: 20, dz: 300 })); if (!D.demirDenet(d.m, bl).length || D.demirDenet(d.m, d.p.blocks).length) fail('demirli', 'denetleyici', ['duvar gibi dizilen demiri yakalamadı']); }
 }
 if (mode === 'rolik' || mode === 'hepsi') { ornekler(); for (let seed = from; seed < from + count; seed++) rolikSina(seed); console.log('rolik', JSON.stringify(RS)); }
 for (let seed = from; seed < from + count && mode !== 'rolik'; seed++) {

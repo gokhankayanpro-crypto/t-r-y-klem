@@ -12,6 +12,7 @@ function dropFocus() { if (ST.ui.focus || ST.ui.fresh) { ST.ui.focus = null; ST.
 function setStep(k) {
   var N = ST.plan.blocks.length;
   k = Math.max(0, Math.min(N, Math.round(k)));
+  sabBirak();
   ST.ui.upTo = k;
   var b = k ? blockByStep(k) : null;
   ST.ui.sel = b ? b.id : null;
@@ -20,9 +21,10 @@ function setStep(k) {
 }
 function selectBlock(id) {
   var b = id && blockById(id);
+  sabBirak();
   ST.ui.sel = b ? b.id : null;
   if (b && ST.ui.upTo && b.step > ST.ui.upTo) ST.ui.upTo = b.step;
-  if (!b) ST.ui.move = false;
+  if (!b || b.rl) ST.ui.move = false;   // rolik yığını elle taşınmaz
   dropFocus(); renderStepUI(); syncViewer();
 }
 // 3B'deki bir etikete ya da tırın arkasında duran mala dokunuldu: listedeki o mal öne çıkar
@@ -52,7 +54,7 @@ function pushHist() {
 }
 function afterManual() {
   E.stepSort(ST.plan.blocks, ST.plan.done);
-  analyze();
+  analyze(); sabSil();
   var b = ST.ui.sel && blockById(ST.ui.sel);
   if (!b) { ST.ui.sel = null; ST.ui.move = false; }
   if (ST.ui.upTo && b) ST.ui.upTo = Math.max(ST.ui.upTo, b.step);
@@ -60,8 +62,12 @@ function afterManual() {
 }
 function commitManual(blocks) {
   pushHist();
+  var n = rolikDisi(ST.plan.unplaced);
   ST.plan.blocks = blocks; ST.plan.manual = true; ST.dirty = true;
+  rolikYerlestir();
+  n = rolikDisi(ST.plan.unplaced) - n;
   afterManual();
+  if (n > 0) toast('Rolikler yeniden dizildi, ' + n0(n) + ' rolik dışarıda kaldı.', 8000, 'Geri al', ACT.undo);
 }
 var DR = null;
 function snapXY(id, x, y) {
@@ -89,7 +95,7 @@ function onDrag(phase, id, pt) {
     var b = blockById(DR.id), sn = snapXY(DR.id, pt.x - DR.ox, pt.y - DR.oy);
     if (Math.abs(sn.x - b.x) < 0.05 && Math.abs(sn.y - b.y) < 0.05 && !DR.moved) return;
     DR.moved = true; DR.tx = sn.x; DR.ty = sn.y;
-    var r = E.moveTo(engineInput(ST.model), ST.plan.blocks, DR.id, sn.x, sn.y, { minSupport: 0.85 });
+    var r = E.moveTo(engineInput(ST.model), ST.plan.blocks, DR.id, sn.x, sn.y, { minSupport: 0.85, done: ST.plan.done });
     if (r.ok) { DR.last = r; DR.ok = true; syncViewer(r.blocks, false); }
     else {
       DR.ok = false; DR.why = r.why;
@@ -113,18 +119,21 @@ function listParts(pool) {
 }
 // Bloğu başka malın yerine koyar: o yerdeki mallar çıkar, boş kalan yerlere yeniden dizilir; sığmayan kalırsa önceden söylenir
 function offerDisplace(id, x, y) {
-  var r = E.displace(engineInput(ST.model), ST.plan.blocks, id, x, y, clone(ST.plan.done)), b = blockById(id);
+  // dn: yerinden çıkan ve bölünen bloklara göre güncellenen "yüklendi" işaretleri; onaylanınca plana geçer
+  var dn = clone(ST.plan.done), r = E.displace(engineInput(ST.model), ST.plan.blocks, id, x, y, dn), b = blockById(id), ek = 0;
   if (!r.ok) { toast(REASON[r.why] || 'Buraya konamıyor.'); return; }
+  if (dokmeVar()) ek = rolikDisi(E.yigin(engineInput(ST.model), r.blocks, clone(dn), ST.plan.idMax || 0).unplaced) - rolikDisi(ST.plan.unplaced);   // yeni düzende dışarıda kalacak rolik
   confirmBox('Yerini alsın mı?', itemName(b && itemOf(b.item)) + ' oraya konursa yerinden çıkacaklar: ' + listParts(r.pool) + '. ' +
-    (r.leftN ? 'Boş yerlere yeniden dizilince ' + n0(r.leftN) + ' parça dışarıda kalır (' + listParts(r.left) + ').' : 'Hepsi boş yerlere yeniden dizilebiliyor.'), 'Yerini al', function () {
+    (r.leftN ? 'Boş yerlere yeniden dizilince ' + n0(r.leftN) + ' parça dışarıda kalır (' + listParts(r.left) + ').' : 'Hepsi boş yerlere yeniden dizilebiliyor.') + (ek > 0 ? ' Rolikler yeni düzene göre yeniden dizilince ' + n0(ek) + ' rolik daha dışarıda kalır.' : ''), 'Yerini al', function () {
     pushHist();
     var un = {};
     ST.plan.unplaced.forEach(function (u) { un[u.item] = (un[u.item] || 0) + u.qty; });
     Object.keys(r.left || {}).forEach(function (k) { un[k] = (un[k] || 0) + r.left[k]; });
     ST.plan.unplaced = Object.keys(un).filter(function (k) { return un[k] > 0; }).map(function (k) { return { item: k, qty: un[k] }; });
-    ST.plan.blocks = r.blocks; ST.plan.manual = true; ST.dirty = true; ST.ui.sel = blockById(id) ? id : null;
-    afterManual();
-    toast(r.leftN ? n0(r.leftN) + ' parça dışarıda kaldı.' : 'Yerleştirildi. Çıkan mallar yeniden dizildi.', 4500);
+    ST.plan.blocks = r.blocks; ST.plan.done = dn; ST.plan.manual = true; ST.dirty = true; ST.ui.sel = blockById(id) ? id : null;
+    rolikYerlestir(); afterManual();
+    ek = r.leftN + Math.max(0, ek);
+    toast(ek ? n0(ek) + ' parça dışarıda kaldı.' : 'Yerleştirildi. Çıkan mallar yeniden dizildi.', 4500);
   });
 }
 
@@ -192,7 +201,7 @@ function bkDue() {
 function applyTruck(src) {
   var t = ST.model.truck, d = defTruck(), s = fixTruck(clone(src)), k;
   // Kayıtlı tipte olmayan alanlar (eski kayıtta kapı açıklığı ve pay yok) varsayılana döner, önceki araçtan kalmaz; yük bağlama ayarları korunur.
-  ['stf', 'mu', 'lashOn'].forEach(function (q) { if (src[q] === undefined || src[q] === null) s[q] = t[q]; });
+  ['stf', 'mu', 'lashOn', 'direk', 'destek'].forEach(function (q) { if (src[q] === undefined || src[q] === null) s[q] = t[q]; });
   for (k in d) t[k] = s[k];
   ST.dirty = true; touch(true); renderAll();
 }
@@ -224,7 +233,7 @@ function undoable(msg, back, change) {
     PW.id++;   // sonradan başlayan arka plan hesabı geçersiz
     var busy = keep.plan.busy;
     ST.model = keep.model; ST.plan = keep.plan; ST.hist = keep.hist; ST.dirty = keep.dirty;
-    ST.ui.sel = null; ST.ui.upTo = 0; ST.ui.move = false; ST.ui.focus = null; ST.ui.fresh = null;
+    ST.ui.sel = null; ST.ui.sab = null; ST.ui.upTo = 0; ST.ui.move = false; ST.ui.focus = null; ST.ui.fresh = null;
     if (busy) { ST.plan.busy = false; if (busy === 'sync') syncSoon(); else recalcSoon(); }   // silmeden önce de hesap sürüyordu: yeniden başlar
     else { analyze(); saveDraft(); }
     renderAll(); toast(back);
@@ -263,6 +272,7 @@ var ACT = {
   gorF: function (el) {
     var k = el.getAttribute('data-k'), g = gor();
     if (k === 'nums') g.nums = !g.nums;
+    else if (k === 'sab') { g.sab = !g.sab; renderSabit(); }
     else {
       g.f[k] = !g.f[k];
       if (!g.f.name && !g.f.code && !g.f.firm && !g.f.qty) { g.f.name = true; toast('Etikette en az bir bilgi kalmalı.'); }
@@ -275,6 +285,25 @@ var ACT = {
   unfocus: function () { ST.ui.focus = null; ST.ui.fresh = null; renderYuk(); renderLine(); syncViewer(); },
   showAll: function () { ST.ui.hidden = {}; renderYuk(); renderLine(); syncViewer(); },
   blockInfo: function () { goTab('yukleme'); },
+
+  /* sabitleme bölümü */
+  goSabit: function () { goTab('sabit'); },
+  // Satıra dokununca parçalar 3B'de öne çıkar ve yük o adıma kadar görünür; ikinci dokunuş kapatır
+  sabSec: function (el) {
+    var k = el.getAttribute('data-k'), r = ST.ui.sab === k ? null : sabitIs().filter(function (q) { return q.k === k; })[0];
+    ST.ui.sel = null; ST.ui.focus = null; ST.ui.fresh = null; ST.ui.move = false; ST.ui.hidden = {};
+    ST.ui.sab = r ? k : null; ST.ui.upTo = r ? r.step : 0;
+    renderYuk(); renderStepUI(); renderSabit(); syncViewer();
+  },
+  sabAll: function () { sabBirak(); syncViewer(); },
+  sabGoster: function () { var g = gor(); g.sab = !g.sab; gorSave(); renderSabit(); syncViewer(); },
+  // Dorse bölümündeki çadır, baba ve direk ölçülerini açar
+  goCadir: function () {
+    (ST.ui.open = ST.ui.open || {}).fCadir = true; renderDorse(); goTab('dorse');
+    var f = $('fCadir'), ust = isWide() ? document.querySelector('.tabs').getBoundingClientRect().bottom : $('stage').getBoundingClientRect().bottom;
+    if (f) window.scrollBy(0, f.getBoundingClientRect().top - ust - 6);
+  },
+  destek: function (el) { ST.model.truck.destek = +el.getAttribute('data-k') === 1 ? 1 : 2; ST.dirty = true; touch(false); renderDorse(); renderPlan(); syncViewer(); },
   // "Çöz": Özet bölümünde sorunların yazdığı yere gider (telefonda 3B'nin hemen altına gelir)
   goOzet: function () {
     goTab('ozet');
@@ -321,12 +350,12 @@ var ACT = {
   },
   slide: function (el) {
     if (!ST.ui.sel || busyNote()) return;
-    var d = el.getAttribute('data-d').split(',').map(Number), r = E.slide(engineInput(ST.model), ST.plan.blocks, ST.ui.sel, d);
+    var d = el.getAttribute('data-d').split(',').map(Number), r = E.slide(engineInput(ST.model), ST.plan.blocks, ST.ui.sel, d, undefined, ST.plan.done);
     if (r.ok) commitManual(r.blocks); else toast(REASON[r.why] || 'Kaydırılamadı.');
   },
   rotate: function () {
     if (!ST.ui.sel || busyNote()) return;
-    var r = E.rotate(engineInput(ST.model), ST.plan.blocks, ST.ui.sel);
+    var r = E.rotate(engineInput(ST.model), ST.plan.blocks, ST.ui.sel, ST.plan.done);
     if (r.ok) commitManual(r.blocks); else toast(REASON[r.why] || 'Çevrilemedi.');
   },
   undo: function () {
@@ -363,7 +392,7 @@ var ACT = {
       UNDO = keep;
       toast('Plan baştan dizildi.', 8000, 'Geri al', function () {
         if (UNDO !== keep || keep.sig !== planSig()) { toast('Geri alınamadı: sonradan başka değişiklik yapıldı.'); return; }
-        ST.plan = keep.plan; ST.hist = keep.hist; ST.ui.sel = null; ST.ui.upTo = 0;
+        ST.plan = keep.plan; ST.hist = keep.hist; ST.ui.sel = null; ST.ui.sab = null; ST.ui.upTo = 0;
         analyze(); saveDraft(); renderAll(); toast('Elle yaptığınız düzen geri geldi.');
       });
     }
@@ -395,7 +424,7 @@ var ACT = {
       ST.plan.idMax = (ST.plan.idMax || 0) + r.blocks.length;
       ST.plan.unplaced = Object.keys(r.left).filter(function (k) { return r.left[k] > 0; }).map(function (k) { return { item: k, qty: r.left[k] }; });
       ST.plan.manual = true; ST.dirty = true;
-      afterManual();
+      rolikYerlestir(); afterManual();
       toast(n0(r.n) + ' parça boş yere kondu.', 8000, 'Geri al', ACT.undo);
     });
   },
@@ -459,18 +488,23 @@ var ACT = {
   itKind: function (el) {
     var k = el.getAttribute('data-k'), d = IT.d;
     if (d.kind === k) return;
-    var b = defItem(k, d.stop);
+    var b = defItem(k, d.stop), yuv = yuvarlakMi(d), ayni = (SEKIL[k] || ['kutu']).indexOf(d.shape) >= 0;   // ayni: biçim yeni türde de var
     d.kind = k; d.dik = b.dik; d.yan = b.yan; d.ters = b.ters; d.zemin = b.zemin; d.ustYok = b.ustYok; IT.touched = true;
-    if (k !== 'diger') { if (d.shape !== 'kutu' || num(d.yanMax) > 0) { d.yanMax = 0; d.kat = 0; } d.shape = 'kutu'; }
-    if (k === 'koli') d.yon = 'auto';
+    if (!ayni || (num(d.yanMax) > 0 && !dizilimli(k))) { d.yanMax = 0; d.kat = 0; }
+    if (!ayni) d.shape = k === 'diger' && yuv ? 'silindir' : b.shape;
+    if (k === 'koli' || k === 'cuval' || k === 'rolik') d.yon = 'auto';
+    if ((k === 'rolik' || k === 'cuval' || k === 'demir') && num(d.l) === 120 && num(d.w) === 80 && !(num(d.h) > 0)) { d.l = 0; d.w = 0; }   // dokunulmamış palet ölçüsü bu türlere kalmasın
+    if (yuvarlakMi(d)) { d.h = d.w; d.ustKg = 0; } else if (yuv) d.h = 0;
     if (k === 'palet' && !(num(d.l) > 0) && !(num(d.w) > 0)) { d.l = 120; d.w = 80; }
     reItem();
   },
   itShape: function (el) {
     var k = el.getAttribute('data-k'), d = IT.d;
     if (d.shape === k) return;
+    var yuv = yuvarlakMi(d);
     d.shape = k; IT.touched = true;
-    if (k === 'silindir') { d.h = d.w; d.dik = true; d.yan = false; d.ters = false; }
+    if (yuvarlakMi(d)) { d.h = d.w; d.dik = true; d.yan = false; d.ters = false; }
+    else if (yuv && d.kind === 'rolik') d.h = 0;   // çap yükseklik değildir: paletli rolikte yazılması gerekir
     reItem();
   },
   itDizilim: function (el) {
@@ -497,7 +531,7 @@ var ACT = {
   },
   itTpl: function () {
     var d = clone(IT.d);
-    if (d.kind === 'diger' && d.shape === 'silindir') d.h = d.w;
+    if (yuvarlakMi(d)) d.h = d.w;
     if (!sizeOk(d)) { toast('Kaydetmek için önce ölçüleri girin.'); return; }
     var r = tplSave(d);
     toast((r === 'new' ? 'Kayıtlı mallara eklendi: ' : r === 'upd' ? 'Kayıtlı mal güncellendi: ' : 'Bu mal zaten kayıtlı: ') + itemName(d));
@@ -705,6 +739,7 @@ function saveItem(again) {
   }
   if (again) {   // sıradaki mal çoğu zaman aynı türden, aynı firmanın ve aynı durağa gider
     var nx = defItem(d.kind, d.stop); nx.firm = d.firm;
+    if (d.kind === 'rolik') nx.shape = d.shape;
     openItem(nx, true); toast('Eklendi: ' + itemName(d) + '. Sıradaki malı girin.');
   } else toast((isNew ? 'Eklendi: ' : 'Kaydedildi: ') + itemName(d) + ', ' + n0(d.qty) + ' ' + unitOf(d) + (fresh ? '. Kod hatırlanacak.' : ''));
 }
@@ -741,7 +776,7 @@ function onClick(e) {
   var f = ACT[el.getAttribute('data-act')];
   if (f) f(el, e);
 }
-var NOPLAN = { stf: 1, gross: 1, tare: 1, trTare: 1, kp: 1, ax: 1, kpMax: 1, axMax: 1 };   // yerleşimi değiştirmeyen dorse alanları
+var NOPLAN = { stf: 1, gross: 1, tare: 1, trTare: 1, kp: 1, ax: 1, kpMax: 1, axMax: 1, kapak: 1, baba: 1, cadir: 1 };   // yerleşimi değiştirmeyen dorse alanları
 function onInput(e) {
   var el = e.target, ch = e.type === 'change', at = function (k) { return el.getAttribute ? el.getAttribute(k) : null; }, f = at('data-f'), file = ch && el.files && el.files[0];
   if (el.id === 'stRange') { if (!ch) setStep(+el.value); return; }
@@ -804,7 +839,7 @@ function onInput(e) {
     // Alandan çıkınca gelen "change", yazarken işlenmiş değeri yineler: aynıysa pencereyi yeniden çizme (o an dokunulan düğme boşa gitmesin)
     if (ch && IT.d[fk] === nv) return;
     IT.d[fk] = nv; IT.touched = true;
-    if (IT.d.shape === 'silindir' && fk === 'w') IT.d.h = IT.d.w;
+    if (fk === 'w' && yuvarlakMi(IT.d)) IT.d.h = IT.d.w;
     if (fk === 'stop') { reItem(); return; }
     if (fk === 'name' || fk === 'firm') { IT.sug = fk; renderSug(); return; }
     if (fk === 'l' || fk === 'w' || fk === 'pay') { var y = $('f-yon'); if (y) y.innerHTML = yonHtml(IT.d); }
@@ -827,7 +862,7 @@ function onInput(e) {
     if ((k === 'L' || k === 'W' || k === 'H') && !(t[k] >= 10)) { t[k] = defTruck()[k]; el.value = inFmt(t[k]); toast('Ölçü en az 10 cm olmalı. Ölçüler santimetredir: 2,40 m için 240 yazın.', 5000); }
     else if ((k === 'L' && t[k] < 300) || ((k === 'W' || k === 'H') && t[k] < 100)) toast('Ölçüler santimetredir: ' + cm(t[k]) + ' cm yazdınız. 13,60 m için 1360 yazılır.', 6000);
     truckHints(); ST.dirty = true;
-    later(NOPLAN[k] ? function () { analyze(); touch(false); renderPlan(); syncTruck(); } : function () { touch(true); renderPlan(); renderYuk(); syncTruck(); syncViewer(); });
+    later(NOPLAN[k] ? function () { analyze(); touch(false); renderPlan(); syncTruck(); syncViewer(); } : function () { touch(true); renderPlan(); renderYuk(); syncTruck(); syncViewer(); });
     return;
   }
   if (f === 'truckMu' && ch) { ST.model.truck.mu = parseFloat(el.value) || 0.3; ST.dirty = true; touch(false); renderPlan(); return; }
@@ -874,7 +909,7 @@ function initViewer() {
     v = Viewer3D.create({
       host: $('viewer'), gl: $('gl'), ov: $('flat'), avoid: ctlRects, onTap: onTap,
       onLabel: function (key) { tapItem(String(key).replace(/^out:/, '')); },
-      dragOn: function () { return ST.ui.move && ST.ui.view === 'top' && !ST.plan.busy; }, canDrag: function (id) { return !!blockById(id); }, onDrag: onDrag,
+      dragOn: function () { return ST.ui.move && ST.ui.view === 'top' && !ST.plan.busy; }, canDrag: function (id) { var b = blockById(id); if (b && b.rl) toast(REASON.yigin, 5000); return !!b && !b.rl; }, onDrag: onDrag,
       onLost: function () { ST.viewer = null; goFlat(); syncViewer(); }
     });
   } catch (e) { v = null; }
@@ -959,7 +994,7 @@ function init() {
     new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   } catch (e) {}
   try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { if (ST.viewer) ST.viewer.fontsReady(); syncViewer(); }); } catch (e) {}
-  window.__tir = { ST: ST, E: E, Store: Store, recalc: recalc, renderAll: renderAll, setStep: setStep, reportData: reportData, rep: function () { return REP; }, code: planCode, link: planLink, check: listCheck };
+  window.__tir = { ST: ST, E: E, Store: Store, recalc: recalc, renderAll: renderAll, setStep: setStep, reportData: reportData, rep: function () { return REP; }, code: planCode, link: planLink, check: listCheck, sabit: sabitleme };
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 

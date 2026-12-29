@@ -2,13 +2,22 @@
 // Malın dizilme kuralları, düz yazı olarak
 function itemNotes(it) {
   var t = [];
+  if (E.dokme(it)) {   // dökme rolikte kurallar azdır: hep boyuna yatar, birbirinin arasına oturur
+    if (it.ustYok) t.push('üstüne konmaz');
+    if (it.zemin) t.push('paletin üstüne atılmaz');
+    if (num(it.kat) > 0) t.push('en çok ' + Math.floor(num(it.kat)) + ' kat');
+    if (num(it.pay) > 0) t.push('+' + cm(it.pay) + ' cm pay');
+    if (it.adrCls || it.adrUn) t.push('ADR' + (it.adrCls ? ' ' + it.adrCls : '') + (it.adrUn ? ' UN ' + it.adrUn : ''));
+    return t;
+  }
   if (it.kind === 'koli') { if (!it.yan) t.push('yan yatmaz'); if (!it.ters) t.push('ters dönmez'); }
   else if (it.yan) t.push('yan yatabilir');
   if (it.yon === 'dik') t.push('dik atış'); else if (it.yon === 'yan') t.push('yan atış');
   if (it.kind === 'ozel') t.push('üstüne ve altına mal konmaz');
   else {
     if (it.ustYok) t.push('üstüne konmaz');
-    if (it.zemin && it.kind !== 'diger') t.push('başka malın üstüne konmaz');
+    if (it.zemin && it.kind !== 'diger' && it.kind !== 'demir') t.push('başka malın üstüne konmaz');
+    if (num(it.cik) > 0) t.push('ucunda ' + cm(it.cik) + ' cm çıkıntı');
   }
   if (num(it.yanMax) > 0) t.push(num(it.yanMax) === 1 ? 'uç uca dizilir' : 'en çok ' + Math.floor(num(it.yanMax)) + ' yan yana');
   if (num(it.kat) > 0) t.push('en çok ' + Math.floor(num(it.kat)) + ' kat');
@@ -136,6 +145,11 @@ function renderDorse() {
       '<p class="help">Kapı içeriden alçaksa yazın (40\' HC konteynerde kapı 2,58 m, içi 2,69 m). Kapıdan girmeyen palet dizilmez ve uyarı çıkar. Koli elde çevrilerek sokulduğu için en küçük iki ölçüsüne bakılır.</p>') +
     foldBox('gapFold', 'Boş bırakılacak pay', T.gaps ? 'kullanılabilir ' + mt(T.L) + ' × ' + mt(T.W) + ' × ' + mt(T.H) + ' m' : 'yok', '<div class="g2">' + f0('gapF', 'Ön duvardan', 'cm', '0') + f0('gapR', 'Arka kapıdan', 'cm', '0') + f0('gapS', 'Her iki yandan', 'cm', '0') + f0('gapT', 'Tavandan', 'cm', '0') + '</div>' +
       '<p class="help">Frigoda soğuk hava dolaşsın diye yük ön duvara ve tavana dayanmaz. Yazdığınız paylar iç ölçüden düşülür, program kalan alana dizer.</p>') +
+    foldBox('fCadir', 'Çadır, baba ve direk', t.tente ? 'kapak ' + cm(num(t.kapak)) + ', baba arası ' + cm(num(t.baba)) + ' cm' : 'kapalı kasa', chipBtn('truckToggle', 'data-k="tente"', !!t.tente, 'Yanları çadır') +
+      (t.tente ? '<div class="g2">' + f('kapak', 'Yan kapağın yüksekliği', 'cm') + f('baba', 'İki baba arası', 'cm') + f('cadir', 'Kapağın üstündeki çadır demiri', 'sıra') + f('direk', 'Direğin kalınlığı', 'cm', 'Tahta ya da demir') + '</div>' +
+        '<div class="fld"><span class="lb">Yana gelen roliğin arkasına</span><div class="seg full" role="group" aria-label="Yana gelen roliğin arkasına kaç direk">' + [[1, 'En az 1 direk'], [2, 'En az 2 direk']].map(function (o) { return '<button type="button" data-act="destek" data-k="' + o[0] + '" aria-pressed="' + ((num(t.destek) === 1 ? 1 : 2) === o[0]) + '">' + o[1] + '</button>'; }).join('') + '</div><div class="hint">Roliğin arkasına denk gelen baba da direk sayılır.</div></div>' : '') +
+      '<div class="g2">' + f0('rolH', 'Rolik en çok nereye kadar', 'cm', cm(Math.max(0, T.H0 - 8))) + '</div>' +
+      '<p class="help">Rolikler direk kalınlığı kadar içeride durur, direkler roliğin boyuna göre dik konur. Son kutuyu boş bırakırsanız rolik tavana 8 cm kalana kadar atılır; daha alçakta bırakıyorsanız yerden yüksekliğini yazın. Direk, gırgır, ştanga ve takozun yerleri <b>Sabitleme</b> bölümündedir.</p>') +
     foldBox('fLash', 'Kayış hesabı', t.lashOn !== false ? 'açık' : 'kapalı', chipBtn('truckFlag', 'data-k="lashOn"', t.lashOn !== false, 'Kaç kayış gerektiğini tahmin et') + '<div class="g2">' + f('stf', 'Kayışın STF değeri', 'daN', 'Kayış etiketinde yazar') +
       '<div class="fld"><label for="tr-mu">Yük ile zemin arası</label><select class="in" id="tr-mu" data-f="truckMu">' + MUS.map(function (o) { return '<option value="' + o[0] + '"' + (Math.abs(o[0] - mu) < 0.001 ? ' selected' : '') + '>' + o[1] + ' (' + String(o[0]).replace('.', ',') + ')</option>'; }).join('') + '</select></div></div>' +
       '<p class="help">EN 12195-1\'in üstten bastırma yöntemiyle, basitleştirilmiş tahmin: ileriye 0,8 g, geriye ve yanlara 0,5 g; kayış açısı 75°, güvenlik payı 1,1. Ön duvara ya da başka yüke dayalı yönde kayış sayılmaz. Bağlamanın yeterli olmasından yükü bağlayan sorumludur.</p>') +

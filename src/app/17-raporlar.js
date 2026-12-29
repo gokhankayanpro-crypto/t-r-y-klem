@@ -1,5 +1,5 @@
 /* ---------- rapor ---------- */
-var REP_PAL = { floor: hex3('#c5ccd6'), wall: hex3('#e4e8ee'), frame: hex3('#56667d'), tire: hex3('#2a3442'), cab: hex3('#93a3b8'), dim: hex3('#d9e0ea'), edge: [0.05, 0.08, 0.13], hi: [1, 1, 1], bad: hex3('#d03b3b'), ink: '#0f1b2d', halo: '#ffffff', bg: [1, 1, 1] };
+var REP_PAL = { floor: hex3('#c5ccd6'), wall: hex3('#e4e8ee'), frame: hex3('#56667d'), tire: hex3('#2a3442'), cab: hex3('#93a3b8'), dim: hex3('#d9e0ea'), edge: [0.05, 0.08, 0.13], hi: [1, 1, 1], bad: hex3('#d03b3b'), kapak: hex3('#ffffff'), cadir: hex3('#8e9bad'), sabit: sabitPal(), ink: '#0f1b2d', halo: '#ffffff', bg: [1, 1, 1] };
 // yyyy-aa-gg → gg.aa.yyyy (boşsa boş)
 function isoTr(s) { var a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return a ? a[3] + '.' + a[2] + '.' + a[1] : ''; }
 // Raporun ve Excel'in başındaki sefer / araç bilgisi: yalnızca girilenler
@@ -21,7 +21,7 @@ function itemRules(it, L) {
   if (it.kind === 'koli' && !it.ters) a.push(R.ters);
   if (it.ustYok) a.push(Math.floor(num(it.kat)) > 1 ? R.ustYokKat(Math.floor(num(it.kat))) : R.ustYok);
   if (num(it.ustKg) > 0) a.push(R.ustKg(L.f.n0(num(it.ustKg))));
-  if (it.zemin && it.kind !== 'diger' && it.kind !== 'ozel') a.push(R.zemin);
+  if (it.zemin && E.dokme(it)) a.push(R.zeminR); else if (it.zemin && it.kind !== 'diger' && it.kind !== 'ozel' && it.kind !== 'demir') a.push(R.zemin);
   if (it.shape === 'silindir') a.push(R.round);
   if (it.kind === 'ozel') a.push(R.special);
   if (it.adrCls || it.adrUn) a.push(R.adr(it.adrUn, it.adrCls));
@@ -35,12 +35,13 @@ function reportData(logo, lang, photos) {
   function dirKisa(d) { var a = []; if (d.left) a.push(L.dir.left); if (d.right) a.push(L.dir.right); return a.length ? a.join(' ') : (d.rear ? L.dir.rear : L.dir.top); }
   var blocks = ST.plan.blocks.map(function (b) { var c = clone(b); c.color = hexOf(col3(b, sh, lp)); c.rnd = rodAxis(b); return c; });
   // Firma bandı ve sefer satırı başlığı uzatır: 3B görüntü o kadar alçalır, durak tablosu ilk sayfada kalır
-  var h3 = Math.max(214, 292 - ((logo || F.name || F.info) ? 66 : 0) - (trips.length ? (trips.length > 4 ? 39 : 20) : 0)), img = null;
+  var sb = sabit3B(0, true), h3 = Math.max(214, 292 - ((logo || F.name || F.info) ? 66 : 0) - (trips.length ? (trips.length > 4 ? 39 : 20) : 0) - (sb ? 24 : 0)), img = null;
   try {
     var pal = clone(REP_PAL); pal.font = L.fd || Report.FD;
     img = Viewer3D.snapshot({ L: T.L, W: T.W, H: T.H, kp: T.kp || 160, ax: T.ax || Math.round(T.L * 0.68) }, ST.plan.blocks.map(function (b) {
-      return { id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, rnd: rodAxis(b), col: col3(b, sh, lp), st: 0, label: b.step, key: b.item, lines: labelLines(itemOf(b.item), gor().f.qty ? b.n : 0, L) };
-    }), pal, 714, h3, 2, L.tags, gor().names);
+      var it = itemOf(b.item);
+      return { id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, rnd: rodAxis(b), rl: b.rl || null, D: b.rl ? b.uy : 0, tur: doku(b, it), col: col3(b, sh, lp), st: 0, label: b.step, key: b.item, lines: labelLines(it, gor().f.qty ? b.n : 0, L) };
+    }), pal, 714, h3, 2, L.tags, gor().names, sb);
   } catch (e) { img = null; }
   var over = an.payloadMax !== null && an.payloadMax > 0 && an.kg > an.payloadMax + 0.5;
   var notes = [];
@@ -50,12 +51,17 @@ function reportData(logo, lang, photos) {
     var q = lash.by[b.id], it = itemOf(b.item), s = it && stopOf(it.stop);
     if (q && q.n > 0) lashRows.push(L.lashRow(b.step, stopLabel(s, L), q.n, q.dirs.map(function (d) { return L.lashDirs[d]; })));
   });
-  var used = an.usedLen + T.offX;
+  var used = an.usedLen + T.offX, isler = {};
+  sabitIs().forEach(function (r) {   // adımın önünde ve ardında yapılacak sabitleme işi, adım satırının üstüne ve altına yazılır
+    var q = isler[r.step] = isler[r.step] || { once: [], sonra: [] }, y = sabitYaz(r, L);
+    q[r.once ? 'once' : 'sonra'].push({ renk: SABIT_RENK[r.tur], bas: r.once ? L.sab.once(r.step) : L.sab.sonra(r.step), t: f.n0(r.n) + ' × ' + y.t + ': ' + y.d });
+  });
   return {
     T: L.T, fd: L.fd, fb: L.fb,
     name: m.name || 'Plan', date: day, truckLine: L.truckNames[t.name] || t.name || 'Dorse',
     firm: { name: F.name, info: F.info, img: logo || null }, trip: trips, driver: tr.surucu,
     metaLine: [m.name || 'Plan', tr.sefer ? L.tripWord + ' ' + tr.sefer : '', tr.plaka].filter(Boolean).join(', '), truckSub: L.sub(m.stops.length, ST.plan.blocks.length, f.n0(an.n)), truck: T, blocks: blocks, img3d: img, img3dH: h3,
+    sabit: sb, renk: SABIT_RENK, sabitSay: sabitSay().map(function (q) { return { renk: SABIT_RENK[q[0]], t: L.al.sabitAd(q[0], q[1]) }; }),
     facts: [
       { l: L.facts.size, v: f.mt(T.L0) + ' × ' + f.mt(T.W0) + ' × ' + f.mt(T.H0) + ' ' + L.mU, s: T.gaps ? L.facts.usable(f.mt(T.L) + ' × ' + f.mt(T.W) + ' × ' + f.mt(T.H)) : kad ? L.facts.roof(kad) : L.facts.noRoof },
       { l: L.facts.vol, v: f.m3(an.vol) + ' / ' + f.m3(an.truckVol) + ' ' + L.m3U, s: L.facts.full(Math.round(an.fill * 100), f.m3(Math.max(0, an.truckVol - an.vol))) },
@@ -71,7 +77,8 @@ function reportData(logo, lang, photos) {
       return {
         step: b.step, order: stopOrder(it && it.stop), color: LIGHT_S[((s && s.c) || 0) % 8], dark: ((s && s.c) || 0) % 8 === 3, stop: stopLabel(s, L), code: s ? s.code : '',
         name: itemName(it, L), ids: itemIds(it).join(', '), spec: it ? itemSpec(it, L) : '', n: f.n0(b.n), unit: unitOf(it, L), vol: f.m3(blockVol(b)) + ' ' + L.m3U, kg: blockKg(b) > 0 ? f.n0(blockKg(b)) + ' ' + L.kgU : '', diz: dizilis(b, L),
-        durus: durus(b, it, L) + ', ' + f.cm(b.ox || b.ux) + ' × ' + f.cm(b.oy || b.uy) + ' × ' + f.cm(b.oz || b.uz) + (b.sq ? L.sq : ''), posX: posX(b, L), posYZ: konumKisa(b, L), dir: side ? dirKisa(loadDirs(b)) : ''
+        once: (isler[b.step] || {}).once || [], sonra: (isler[b.step] || {}).sonra || [],
+        durus: durus(b, it, L) + (b.rl ? '' : ', ' + f.cm(b.ox || b.ux) + ' × ' + f.cm(b.oy || b.uy) + ' × ' + f.cm(b.oz || b.uz) + (b.sq ? L.sq : '')), posX: posX(b, L), posYZ: konumKisa(b, L), dir: side ? dirKisa(loadDirs(b)) : ''
       };
     }),
     unplaced: ST.plan.unplaced.map(function (u) { var it = itemOf(u.item); return it ? L.unpl([itemName(it, L)].concat(itemIds(it)).join(', '), itemSpec(it, L), f.n0(u.qty), unitOf(it, L), f.m3(u.qty * unitVol(it)), stopLabel(stopOf(it.stop), L)) : ''; }).filter(Boolean),

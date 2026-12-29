@@ -20,23 +20,26 @@ function readPal() {
     s: s, s3: s.map(hex3), floor: floor, wall: mix3(floor, stage, 0.5), frame: hex3(cssVar('--frame') || '#59616b'),
     tire: hex3(cssVar('--tire') || '#2a2f36'), cab: hex3(cssVar('--cab') || '#949ba4'), dim: hex3(cssVar('--dimc') || '#d6d9dd'),
     ink: cssVar('--ink') || '#11151a', panel: cssVar('--panel') || '#ffffff', stage: cssVar('--stage') || '#e9ebee', line: cssVar('--line') || '#d5d8dc', ink3: cssVar('--ink-3') || '#6a717a',
-    bad: hex3(cssVar('--bad') || '#c92a2a'), font: '"Barlow Condensed","Arial Narrow",sans-serif'
+    bad: hex3(cssVar('--bad') || '#c92a2a'), kapak: hex3(cssVar('--kapak') || '#f4f5f6'), cadir: hex3(cssVar('--cadir') || '#8b8f94'), sabit: sabitPal(cssVar), font: '"Barlow Condensed","Arial Narrow",sans-serif'
   };
 }
+// Sabitleme parçalarının renkleri: 3B'de, Sabitleme bölümünde ve raporda aynı (stil.css'teki değişkenler)
+var SABIT_RENK = { direk: '#ffc400', girgir: '#ffffff', stanga: '#e2211c', takoz: '#1f8a4c', altlik: '#a87a48' };
+function sabitPal(oku) { var o = {}, k; for (k in SABIT_RENK) o[k] = hex3((oku && oku('--' + k)) || SABIT_RENK[k]); return o; }
 function glPal() {
   var p = ST.pal;
-  return { floor: p.floor, wall: p.wall, frame: p.frame, tire: p.tire, cab: p.cab, dim: p.dim, edge: [0.05, 0.08, 0.13], hi: [1, 1, 1], bad: p.bad, ink: p.ink, halo: p.stage, font: p.font, bg: null };
+  return { floor: p.floor, wall: p.wall, frame: p.frame, tire: p.tire, cab: p.cab, dim: p.dim, edge: [0.05, 0.08, 0.13], hi: [1, 1, 1], bad: p.bad, kapak: p.kapak, cadir: p.cadir, sabit: p.sabit, ink: p.ink, halo: p.stage, font: p.font, bg: null };
 }
 
 /* ---------- 3B'de ne görünsün (seçim bu cihazda kalır) ---------- */
-// names: mal adları açık mı · f: etikette yazacaklar · nums: adım numarası · col: renk neye göre (durak, firma, mal)
+// names: mal adları açık mı · f: etikette yazacaklar · nums: adım numarası · col: renk neye göre (durak, firma, mal) · sab: direk, gırgır, ştanga, takoz çizilsin mi
 var GOR = null;
 function gor() {
   if (GOR) return GOR;
   var g = Store.pref('gor');
   g = (g && typeof g === 'object') ? g : {};
   var f = (g.f && typeof g.f === 'object') ? g.f : {};
-  GOR = { names: g.names !== false, nums: g.nums !== false, f: { name: f.name !== false, code: f.code !== false, firm: f.firm !== false, qty: !!f.qty }, col: (g.col === 'firma' || g.col === 'mal') ? g.col : 'durak' };
+  GOR = { names: g.names !== false, nums: g.nums !== false, f: { name: f.name !== false, code: f.code !== false, firm: f.firm !== false, qty: !!f.qty }, col: (g.col === 'firma' || g.col === 'mal') ? g.col : 'durak', sab: g.sab !== false };
   return GOR;
 }
 function gorSave() { Store.pref('gor', gor()); }
@@ -72,12 +75,15 @@ function visible(b) {
   if (ST.ui.upTo && b.step > ST.ui.upTo) return false;
   return true;
 }
-// Yuvarlak malın (rulo, top) ekseni: 0 dorse boyunca, 1 enine; öbür mallarda null
+// Yuvarlak malın (boru, varil, rolik) ekseni: 0 dorse boyunca, 1 enine; öbür mallarda null
 function rodAxis(b) {
   var it = itemOf(b.item);
+  if (b.rl) return 0;
   if (!it || it.shape !== 'silindir') return null;
   return Math.abs(b.dx / b.nx - num(it.l) - Math.max(0, num(it.pay))) < 0.51 ? 0 : 1;
 }
+// Yüzeyin 3B'deki dokusu: streçli paket, paletli rolik, çuval
+function doku(b, it) { return b.rl ? (it.shape === 'paket' ? 'paket' : 'rolik') : it.kind === 'rolik' ? 'paletli' : it.kind === 'cuval' ? 'cuval' : ''; }
 // Etikette yazacaklar: seçilen alanlardan dolu olanlar (hiçbiri dolu değilse malın türü)
 function labelLines(it, n, L) {
   var f = gor().f, a = [];
@@ -88,6 +94,13 @@ function labelLines(it, n, L) {
   if (f.qty && n) a.push(n0(n) + ' ' + unitOf(it, L));
   return a;
 }
+// Sığmayan dökme rolik dışarıda da birbirinin arasına oturtulur. Dönen: n roliğin yığını { rl, w, h, n }; yükseklik en çok H, en en çok W
+function disaYigin(n, D, W, H, kat) {
+  var ny = Math.max(1, Math.min(n, Math.floor(W / D))), rl = [], k = 0, j, m;
+  for (; rl.length < 2 * n && (k === 0 || (k < kat && ny > 1 && D + k * D * 0.8660254 <= H)); k++)
+    for (j = 0, m = ny - k % 2; j < m && rl.length < 2 * n; j++) rl.push(D / 2 + (k % 2 ? D / 2 : 0) + j * D, D / 2 + k * D * 0.8660254);
+  return { rl: rl, w: ny * D, h: D + (k - 1) * D * 0.8660254, n: rl.length / 2 };
+}
 // Sığmayan mallar kapının arkasında, yerde durur: listede olup 3B'de görünmeyen mal kalmasın.
 function outPile(T) {
   var out = [], x = T.L + 70, vol = unplacedVol() / 1e6, H = vol > 14 ? 230 : 150, W = Math.max(240, T.W);
@@ -95,6 +108,15 @@ function outPile(T) {
     var it = itemOf(u.item);
     if (!it || ST.ui.hidden[it.stop]) return;
     var p = Math.max(0, num(it.pay)), a = num(it.l) + p, b = num(it.w) + p, h = num(it.h) + p, i = 0;
+    if (E.dokme(it)) {
+      for (var kal = u.qty; kal > 0; kal -= yg.n) {
+        var yg = disaYigin(kal, b, W, H, it.ustYok ? 1 : num(it.kat) > 0 ? num(it.kat) : 1e3);
+        out.push({ id: 'out:' + it.id + ':' + (i++), item: it.id, x: x, y: T.W / 2 - yg.w / 2, z: -122, dx: a, dy: yg.w, dz: yg.h, nx: 1, ny: yg.n, nz: 1, n: yg.n, uy: b, rl: yg.rl });
+        x += a;
+      }
+      x += 14;
+      return;
+    }
     if (b > W && a <= W) { var t = a; a = b; b = t; }
     var nz = it.ustYok ? 1 : Math.max(1, Math.floor(H / h)), ny = Math.max(1, Math.min(u.qty, Math.floor(W / b))), y0 = T.W / 2 - ny * b / 2;
     function put(nx, my, mz, y) {
@@ -111,18 +133,20 @@ function outPile(T) {
 function focusId() { return ST.ui.fresh || ST.ui.focus; }
 // blocks: çizilecek bloklar (sürükleme sırasında geçici konumlar). bad: seçili blok geçersiz yerde mi?
 function syncViewer(blocks, bad) {
-  var list = [], map = shadeMap(), sel = ST.ui.sel, foc = sel ? null : focusId(), q = gor().f.qty;
+  var list = [], map = shadeMap(), sel = ST.ui.sel, foc = sel ? null : focusId(), q = gor().f.qty, sab = !blocks && !!sabSec();
   function push(b, out) {
     var it = itemOf(b.item), top = !!foc && b.item === foc;
     if (!it) return;
-    list.push({ id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, rnd: rodAxis(b), col: itemCol(b.item, map),
-      st: sel ? (b.id === sel ? (bad ? 4 : 2) : 1) : foc ? (top ? 0 : 1) : 0, top: top, label: out ? null : b.step, key: (out ? 'out:' : '') + b.item, out: out ? b.n : 0,
+    list.push({ id: b.id, x: b.x, y: b.y, z: b.z, dx: b.dx, dy: b.dy, dz: b.dz, nx: b.nx, ny: b.ny, nz: b.nz, rnd: rodAxis(b), rl: b.rl || null, D: b.rl ? b.uy : 0, tur: doku(b, it), col: itemCol(b.item, map),
+      st: sab ? 1 : sel ? (b.id === sel ? (bad ? 4 : 2) : 1) : foc ? (top ? 0 : 1) : 0, top: top, label: out ? null : b.step, key: (out ? 'out:' : '') + b.item, out: out ? b.n : 0,
       lines: out ? labelLines(it, 0).slice(0, 2) : labelLines(it, q ? b.n : 0) });
   }
   (blocks || ST.plan.blocks).forEach(function (b) { if (visible(b)) push(b, false); });
   if (!ST.ui.upTo && ST.plan.unplaced.length) outPile(truckIn(ST.model)).forEach(function (b) { push(b, true); });
-  if (ST.viewer) ST.viewer.setBlocks(list, sel);
-  else drawFlat();
+  if (ST.viewer) {
+    ST.viewer.setSabit(blocks ? null : sabit3B(ST.ui.upTo));   // blok sürüklenirken sabitleme gizlenir: yeri bırakınca yeniden hesaplanır
+    ST.viewer.setBlocks(list, sel);
+  } else drawFlat();
 }
 function syncTruck() {
   var t = truckIn(ST.model);
@@ -130,7 +154,7 @@ function syncTruck() {
 }
 // Bir malı 3B'de öne çıkarır: ötekiler soluklaşır, arkada kalan bloklar da görünür. Aynı mala ikinci dokunuş kapatır.
 function focusItem(id, keep) {
-  ST.ui.fresh = null;
+  ST.ui.fresh = null; sabBirak();
   ST.ui.focus = (!keep && ST.ui.focus === id) ? null : id;
   if (ST.ui.focus) {
     ST.ui.sel = null; ST.ui.upTo = 0; ST.ui.move = false;
@@ -142,7 +166,7 @@ function focusItem(id, keep) {
 var FRT = 0;
 function showFresh(id) {
   clearTimeout(FRT);
-  ST.ui.focus = null; ST.ui.sel = null; ST.ui.upTo = 0; ST.ui.move = false; ST.ui.fresh = id;
+  ST.ui.focus = null; ST.ui.sel = null; sabSil(); ST.ui.upTo = 0; ST.ui.move = false; ST.ui.fresh = id;
   var it = itemOf(id);
   if (it) delete ST.ui.hidden[it.stop];
   FRT = setTimeout(function () { if (ST.ui.fresh) { ST.ui.fresh = null; syncViewer(); } }, 2400);
@@ -155,7 +179,7 @@ function drawFlat() {
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   var x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, w, h);
   var map = shadeMap(), t = truckIn(ST.model);
-  var data = { truck: t, blocks: ST.plan.blocks, vis: visible, rnd: rodAxis, colorOf: function (b) { return hexOf(itemCol(b.item, map)); }, label: function (b) { return g.names ? (g.nums ? b.step + ' ' : '') + itemName(itemOf(b.item)) : b.step; } };
+  var data = { truck: t, blocks: ST.plan.blocks, vis: visible, rnd: rodAxis, sabit: sabit3B(ST.ui.upTo), renk: SABIT_RENK, colorOf: function (b) { return hexOf(itemCol(b.item, map)); }, label: function (b) { return g.names ? (g.nums ? b.step + ' ' : '') + itemName(itemOf(b.item)) : b.step; } };
   var st = { floor: hexOf(ST.pal.floor), frame: ST.pal.ink, line: 'rgba(0,0,0,.8)', ink: ST.pal.ink, mute: ST.pal.ink3, font: ST.pal.font, nums: g.nums || g.names, caps: true, ruler: false, hi: ST.ui.sel };
   var top = 46, hh = (h - top - 16) / 2;
   Draw2D.view(x, 'top', { x: 12, y: top, w: w - 24, h: hh }, data, st);

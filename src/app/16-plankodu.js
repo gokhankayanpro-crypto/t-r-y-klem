@@ -1,12 +1,13 @@
 /* ---------- plan kodu ---------- */
 // Otomatik planın yerleşimi koda kısa biçimde eklenir (blok başına bir sayı dizisi): alıcının cihazı planı yeniden hesaplayıp başka dizmesin.
+// 14 sayı; sıkışık blokta ardından üç asıl ölçü, dökme rolikte [her roliğin y, z yeri] ve yığının başladığı yer gelir.
 var VDIR = ['h', 'w', 'l'];
-function packBlocks() {
+function packBlocks(blocks) {
   var idx = {};
   ST.model.items.forEach(function (it, i) { idx[it.id] = i; });
-  return ST.plan.blocks.map(function (b) {
+  return (blocks || ST.plan.blocks).map(function (b) {
     var a = [idx[b.item], b.x, b.y, b.z, b.dx, b.dy, b.dz, b.nx, b.ny, b.nz, b.ux, b.uy, b.uz, Math.max(0, VDIR.indexOf(b.v))];
-    if (b.sq) a.push(b.ox, b.oy, b.oz);
+    if (b.rl) a.push(b.rl, num(b.x0)); else if (b.sq) a.push(b.ox, b.oy, b.oz);
     return a;
   });
 }
@@ -20,7 +21,8 @@ function unpackBlocks(c, m) {
     var a = c[i], it = (Array.isArray(a) && a.length >= 14 && typeof a[0] === 'number') ? m.items[a[0]] : null;
     if (!it || !cnt(a[7]) || !cnt(a[8]) || !cnt(a[9])) return null;
     var b = { id: 'b' + (i + 1), item: it.id, order: ord[it.stop] || 1, x: a[1], y: a[2], z: a[3], dx: a[4], dy: a[5], dz: a[6], nx: a[7], ny: a[8], nz: a[9], ux: a[10], uy: a[11], uz: a[12], v: VDIR[a[13]] || 'h', n: a[7] * a[8] * a[9] };
-    if (a.length >= 17) { b.sq = 1; b.ox = a[14]; b.oy = a[15]; b.oz = a[16]; }
+    if (Array.isArray(a[14])) { b.rl = a[14]; if (num(a[15]) > 0) b.x0 = num(a[15]); }
+    else if (a.length >= 17) { b.sq = 1; b.ox = a[14]; b.oy = a[15]; b.oz = a[16]; }
     out.push(b);
   }
   return out;
@@ -66,13 +68,16 @@ function readCode(text) {
     return o && o.m ? o : null;
   } catch (e) { return null; }
 }
-// ek: bağlantıyla gelen planda { man: elle düzeltilmiş mi, done: yüklenmiş blokların sıraları }
+// Yalnız kutuları yazılmış yerleşime rolikleri baştan yığar (bas: yığının başladığı yer). Aynı kutular için sonuç her cihazda aynıdır.
+function rolikYig(kutu, bas) { return E.yigin(engineInput(ST.model), kutu, {}, kutu.length, bas).blocks.filter(function (b) { return b.rl; }); }
+// ek: bağlantıyla gelen planda { man: elle düzeltilmiş mi, done: yüklenmiş blokların sıraları, rol: rolikler yazılmadı, baştan yığılacak [yığının başladığı yer] }
 function loadModel(m, snap, packed, ek) {
   ST.model = fixModel(clone(m)); ST.rev = 0;
   ST.ui.hidden = {}; ST.ui.upTo = 0; ST.ui.sel = null; ST.ui.move = false; ST.ui.focus = null; ST.ui.fresh = null; ST.ui.cut = null;
   // Koddaki kısa yerleşim (otomatik plan) tam kayda çevrilir; listeyle tutmuyorsa planRestore reddeder ve plan yeniden hesaplanır.
   if (!snap && packed) {
-    var bl = unpackBlocks(packed, ST.model);
+    var bl = ek && ek.rol && !packed.length ? [] : unpackBlocks(packed, ST.model);
+    if (bl && ek && ek.rol) { try { bl = bl.concat(rolikYig(bl, num(ek.rol[0]))); } catch (e) { bl = null; } }
     if (bl) snap = autoSnap(bl);
     if (bl && ek) { snap.man = !!ek.man; snap.idMax = bl.length; ek.done.forEach(function (i) { if (bl[i]) snap.done[bl[i].id] = 1; }); }
   }

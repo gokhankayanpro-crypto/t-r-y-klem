@@ -9,7 +9,7 @@ var Report = (function () {
     title: 'YÜKLEME PLANI', stops: 'DURAKLAR', stopsSub: 'İndirme sırasına göre. 1 numara önce iner, kapıya en yakın yüklenir.',
     stopCols: ['SIRA', 'DURAK', 'KOD', 'ADET', 'm³', 'KG', 'LDM', 'KABİNDEN (cm)'], total: 'Toplam', alerts: 'UYARILAR', steps: 'YÜKLEME ADIMLARI',
     stepsSub: 'Kabinden kapıya doğru sırayla. Duruş ölçüleri: boyuna × enine × yukarı (cm). Sağdaki kutuyu yükleyince işaretleyin.', stepsSide: ' Numaranın altı: yandan girilebilen yön.',
-    stepCols: ['ADIM', 'DURAK', 'MAL', 'ADET', 'DİZİLİŞ VE DURUŞ', 'YERİ'], unplaced: 'SIĞMAYANLAR', notes: 'ÖZEL TALİMATLAR', lash: 'YÜK BAĞLAMA (TAHMİNİ)',
+    stepCols: ['ADIM', 'DURAK', 'MAL', 'ADET', 'DİZİLİŞ VE DURUŞ', 'YERİ'], unplaced: 'SIĞMAYANLAR', notes: 'ÖZEL TALİMATLAR', lash: 'KAYIŞ SAYISI (TAHMİNİ)', sabit: 'SABİTLEME',
     photos: 'YÜKLEME FOTOĞRAFLARI', sign: ['Hazırlayan', 'Yükleyen', 'Sürücü'], foot: 'Ağırlık ve aks değerleri tahmindir, kantar yerine geçmez.', page: 'Sayfa',
     cap: { cab: 'KABİN', door: 'KAPI', top: 'ÜSTTEN (alt kenar: sol duvar)', side: 'YANDAN (sol taraftan bakış)' }
   };
@@ -137,12 +137,21 @@ var Report = (function () {
       d.y += bh + 12;
     }
     var st = { floor: '#eef1f5', frame: INK, line: 'rgba(15,27,45,.9)', cell: 'rgba(15,27,45,.25)', ink: INK, mute: INK3, font: FD, nums: true, caps: true, ruler: false, capT: (D.T || TR).cap };
-    var data = { truck: D.truck, blocks: D.blocks, vis: function () { return true; }, rnd: function (b) { return b.rnd; }, colorOf: function (b) { return b.color; }, label: function (b) { return b.step; } };
+    var data = { sabit: D.sabit, renk: D.renk, truck: D.truck, blocks: D.blocks, vis: function () { return true; }, rnd: function (b) { return b.rnd; }, colorOf: function (b) { return b.color; }, label: function (b) { return b.step; } };
     var hTop = Math.min(170, CW * D.truck.W / D.truck.L) + 16, hSide = Math.min(210, CW * D.truck.H / D.truck.L) + 16 + 22;
     d.need(hTop + hSide + 16); x = d.x;
     Draw2D.view(x, 'top', { x: M, y: d.y, w: CW, h: hTop }, data, st); d.y += hTop + 10;
     st.ruler = true;
     Draw2D.view(x, 'side', { x: M, y: d.y, w: CW, h: hSide }, data, st); d.y += hSide + 12;
+    if (D.sabit && D.sabitSay.length) {   // çizimdeki sabitleme parçalarının renkleri ve sayıları
+      var px = M, T = D.T || TR;
+      txt(x, T.sabit, px, d.y + 9, '700 11px ' + FD, INK3); px += x.measureText(T.sabit).width + 12;
+      D.sabitSay.forEach(function (q) {
+        x.fillStyle = q.renk; x.fillRect(px, d.y, 10, 10); x.strokeStyle = INK2; x.lineWidth = 0.6; x.strokeRect(px, d.y, 10, 10);
+        txt(x, q.t, px + 15, d.y + 9, '600 12px ' + FB, INK); px += 15 + x.measureText(q.t).width + 16;
+      });
+      d.y += 24;
+    }
   }
 
   function stopsTable(d, D) {
@@ -235,9 +244,30 @@ var Report = (function () {
       }
       return wrap(x, s, maxW, 2);
     }
+    // Adımın önünde ve ardında yapılacak sabitleme işi: renkli kare, "Adım 5 öncesi", ne ve nereye
+    function isler(l) {
+      return l.map(function (q) {
+        x.font = '700 11.5px ' + FB; var bw = Math.max(92, x.measureText(q.bas).width + 10);
+        x.font = '500 11.5px ' + FB;
+        var ln = wrap(x, q.t, CW - 26 - bw, 5);
+        return { q: q, bw: bw, ln: ln, h: ln.length * 15 + 8 };
+      });
+    }
+    function yukseklik(l) { return l.reduce(function (a, q) { return a + q.h; }, 0); }
+    function isYaz(l) {
+      l.forEach(function (o) {
+        x.fillStyle = SOFT; x.fillRect(M, d.y, CW, o.h - 1);
+        x.fillStyle = o.q.renk; x.fillRect(M + 6, d.y + 5, 10, 10); x.strokeStyle = INK2; x.lineWidth = 0.6; x.strokeRect(M + 6, d.y + 5, 10, 10);
+        txt(x, o.q.bas, M + 24, d.y + 14, '700 11.5px ' + FB, INK);
+        o.ln.forEach(function (t, i) { txt(x, t, M + 24 + o.bw, d.y + 14 + i * 15, '500 11.5px ' + FB, INK); });
+        x.fillStyle = LINE; x.fillRect(M, d.y + o.h - 1, CW, 1);
+        d.y += o.h;
+      });
+    }
     head();
     D.steps.forEach(function (s) {
       x = d.x; x.font = '700 13px ' + FD;
+      var on = isler(s.once || []), son = isler(s.sonra || []);
       var cw = Math.max(20, x.measureText(String(s.order)).width + 10);   // durak çipinin genişliği (chip ile aynı ölçü)
       // her sütunda üst (koyu) ve alt (açık) satır; ADET sütununun üstü ayrıca çizilir
       var cols = [
@@ -249,8 +279,9 @@ var Report = (function () {
       ], extra = 0;
       cols.forEach(function (c) { c.tn = c.top ? c.top.l.length : 1; c.mn = c.mid ? c.mid.l.length : 0; extra = Math.max(extra, (c.tn - 1) * 14 + (c.mn + c.bot.l.length - 1) * 13); });
       var rh = 45 + extra;
-      if (d.need(rh + 1)) head();
+      if (d.need(yukseklik(on) + rh + 1)) head();
       x = d.x;
+      isYaz(on);
       var y = d.y, mid = extra / 2;
       txt(x, String(s.step), M + C.step + 20, y + mid + (s.dir ? 23 : 28), '700 22px ' + FD, INK, 'center');
       if (s.dir) txt(x, s.dir, M + C.step + 20, y + mid + 37, '600 10px ' + FB, INK2, 'center');
@@ -268,6 +299,7 @@ var Report = (function () {
       });
       x.fillStyle = LINE; x.fillRect(M, y + rh - 1, CW, 1);
       d.y += rh;
+      if (son.length) { if (d.need(yukseklik(son))) head(); x = d.x; isYaz(son); }
     });
     d.y += 14;
   }
