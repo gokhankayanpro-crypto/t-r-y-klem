@@ -20,7 +20,7 @@ Kayıtlar cihazda, tarayıcının belleğinde durur; tarayıcı verisi silinirse
 
 ## Açmak
 
-**https://gokhankayanpro-crypto.github.io/t-r-y-klem/**
+**https://gokhankayanpro-crypto.github.io/tir-yukleme-plani/**
 
 Telefonda bu adresi açıp "Planlar › Telefona ekle" bölümünden ana ekrana ekleyin. İnternetsiz kullanmak için sayfanın internet varken bir kez açılmış olması yeter. Yeni sürüm gelince ekranda "Yenile" düğmesi çıkar; kayıtlar yerinde kalır.
 

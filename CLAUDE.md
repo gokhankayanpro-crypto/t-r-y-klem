@@ -17,7 +17,7 @@ Tır ve konteyner yükünü dizip 3 boyutlu gösteren tek sayfalık uygulama. Te
 ## Kod
 
 - `src/` → `node derle.mjs` → `index.html` ve `sw.js`. Değişiklikten sonra derle, ikisini de aynı commit'e koy.
-- Site https://gokhankayanpro-crypto.github.io/t-r-y-klem/ `gh-pages` dalından çıkar; yayınlamak için `git push origin main:gh-pages`.
+- Site https://gokhankayanpro-crypto.github.io/tir-yukleme-plani/ `gh-pages` dalından çıkar; yayınlamak için `git push origin main:gh-pages`.
 - Mal, dorse ya da sefer alanı eklenince `src/app/16b-paylas.js` içindeki bağlantı biçiminin sonuna da ekle; `baglanti` senaryosu unutulanı yakalar.
 - `src/istif.js` (rolik yığını, sabitleme) derlemede `src/motor.js` ile aynı betiğe girer, arka plandaki hesap da onu kullanır. Yığın hesabında yalnız dört işlem ve karekök vardır: aynı kutular için rolikler her cihazda aynı yere oturmalı, çünkü bağlantı roliklerin yerini yazmaz.
 - `src/app/` dosyaları ad sırasıyla tek işlevin içinde birleşir (01 açar, 19 kapatır). `import`/`export` yoktur; yeni dosyanın adı ikisinin arasında kalmalı.
